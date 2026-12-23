@@ -1,0 +1,7 @@
+/target
+.DS_Store
+node_modules/
+dist/
+# Voice recordings and models never go in git
+/testdata/private/
+*.onnx

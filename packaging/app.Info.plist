@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>app.seatmate.desktop</string>
+  <key>CFBundleName</key><string>Seatmate</string>
+  <key>CFBundleExecutable</key><string>seatmate-devhost</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSUIElement</key><true/>
+  <!-- macOS shows these prompts under the main app's name, because the recorder's launchd job is
+       associated with it. They must match packaging/recorder.Info.plist. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Seatmate records your side of a meeting when you press Record. The audio stays on this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Seatmate records the other people in a meeting when you press Record. The audio stays on this Mac.</string>
+</dict>
+</plist>
