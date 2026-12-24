@@ -1,4 +1,5 @@
 use cidre::core_audio::aggregate_device_keys as agg;
+use cidre::io::pm;
 use cidre::{arc, cat, cf, core_audio as ca, ns, os};
 
 use crate::ring::{BlockReader, BlockWriter, ring};
@@ -22,8 +23,10 @@ struct Callback {
 /// A running capture. Dropping it stops the device.
 pub struct Capture {
     // Drop order matters: stop the callback, then free its context, then the devices.
-    _io: Io,
-    _tap: Option<ca::TapGuard>,
+    io: Io,
+    tap: Option<ca::TapGuard>,
+    /// The output device when a system capture began.
+    output: Option<ca::Device>,
     reader: BlockReader,
     sample_rate: u32,
 }
@@ -37,8 +40,28 @@ impl AudioSource for Capture {
         self.reader.pop(out).map(ca::host_time_to_nanos)
     }
 
-    fn dropped_frames(&self) -> u64 {
-        self.reader.dropped_frames()
+    fn is_stale(&self) -> bool {
+        match &self.tap {
+            None => {
+                let device = self.io.device.as_ref();
+                !device.is_alive().unwrap_or(false)
+                    || ca::System::default_input_device().is_ok_and(|now| now != *device)
+                    || rate_changed(device.nominal_sample_rate(), self.sample_rate)
+            }
+            Some(tap) => {
+                ca::System::default_output_device().ok() != self.output
+                    || rate_changed(tap.asbd().map(|format| format.sample_rate), self.sample_rate)
+            }
+        }
+    }
+
+    fn sound_expected(&self) -> bool {
+        // A microphone always picks up a little noise. System audio is only expected while
+        // another app has an output stream open.
+        self.tap.is_none()
+            || ca::System::processes().is_ok_and(|processes| {
+                processes.iter().any(|process| process.is_running_output().unwrap_or(false))
+            })
     }
 }
 
@@ -80,7 +103,7 @@ impl Io {
             .create_io_proc_id(on_audio, Some(callback.as_mut()))
             .map_err(failed("creating the audio callback"))?;
         let mut io = Self { started: None, proc_id, _callback: callback, device };
-        let target = DeviceRef(copy_id(io.device.as_ref()));
+        let target = DeviceRef(*io.device.as_ref());
         io.started =
             Some(ca::device_start(target, Some(proc_id)).map_err(failed("starting the device"))?);
         Ok(io)
@@ -93,14 +116,9 @@ impl Drop for Io {
         // SAFETY: `proc_id` was created for this device and is destroyed exactly once. After this
         // returns Core Audio no longer calls `on_audio`, so the callback context can be freed.
         unsafe {
-            let _ = AudioDeviceDestroyIOProcID(copy_id(self.device.as_ref()), Some(self.proc_id));
+            let _ = AudioDeviceDestroyIOProcID(*self.device.as_ref(), Some(self.proc_id));
         }
     }
-}
-
-fn copy_id(device: &ca::Device) -> ca::Device {
-    // SAFETY: `Device` is a transparent wrapper around a plain integer id with no destructor.
-    unsafe { std::ptr::read(device) }
 }
 
 fn failed(step: &'static str) -> impl FnOnce(os::Error) -> CaptureError {
@@ -138,6 +156,30 @@ extern "C" fn on_audio(
     os::Status::NO_ERR
 }
 
+fn rate_changed(now: os::Result<f64>, before: u32) -> bool {
+    now.is_ok_and(|now| now as u32 != before)
+}
+
+/// The clock that audio timestamps use. It stops while the computer sleeps.
+pub fn host_now_ns() -> u64 {
+    ca::host_time_to_nanos(ca::current_host_time())
+}
+
+/// Stops the computer from sleeping on its own while this exists. Closing the lid still works.
+pub struct KeepAwake(#[expect(dead_code, reason = "held for its destructor")] pm::Assertion);
+
+impl KeepAwake {
+    pub fn new() -> Option<Self> {
+        pm::Assertion::with_name(
+            cf::str!(c"Seatmate is recording a meeting"),
+            pm::assertions::prevent_user_idle_system_sleep(),
+            pm::AssertionLevel::ON,
+        )
+        .ok()
+        .map(Self)
+    }
+}
+
 fn check_format(format: &cat::AudioStreamBasicDesc) -> Result<u32, CaptureError> {
     let is_float = format.format_flags.0 & cat::AudioFormatFlags::IS_FLOAT.0 != 0;
     if format.format != cat::AudioFormat::LINEAR_PCM || !is_float || format.bits_per_channel != 32 {
@@ -159,7 +201,7 @@ pub fn start_mic() -> Result<Capture, CaptureError> {
     let sample_rate = check_format(&format)?;
     let (writer, reader) = ring(sample_rate as usize * RING_SECONDS, RING_BLOCKS);
     let io = Io::start(InputDevice::Hardware(device), writer)?;
-    Ok(Capture { _io: io, _tap: None, reader, sample_rate })
+    Ok(Capture { io, tap: None, output: None, reader, sample_rate })
 }
 
 /// Records everything other apps play, whichever output device they use. Blocks while macOS is
@@ -167,6 +209,7 @@ pub fn start_mic() -> Result<Capture, CaptureError> {
 pub fn start_system() -> Result<Capture, CaptureError> {
     let mut description = ca::TapDesc::with_mono_global_tap_excluding_processes(&ns::Array::new());
     description.set_private(true);
+    let output = ca::System::default_output_device().ok();
     let tap = description.create_process_tap().map_err(failed("creating the system audio tap"))?;
     let format = tap.asbd().map_err(failed("reading the system audio format"))?;
     let sample_rate = check_format(&format)?;
@@ -177,7 +220,7 @@ pub fn start_system() -> Result<Capture, CaptureError> {
 
     let (writer, reader) = ring(sample_rate as usize * RING_SECONDS, RING_BLOCKS);
     let io = Io::start(InputDevice::Aggregate(aggregate), writer)?;
-    Ok(Capture { _io: io, _tap: Some(tap), reader, sample_rate })
+    Ok(Capture { io, tap: Some(tap), output, reader, sample_rate })
 }
 
 fn aggregate_description(tap_uid: &cf::String) -> arc::R<cf::DictionaryOf<cf::String, cf::Type>> {

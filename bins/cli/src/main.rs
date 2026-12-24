@@ -1,5 +1,8 @@
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use clap::{Parser, Subcommand};
-use seatmate_proto::Command;
+use seatmate_proto::{Command, Status, send, subscribe};
 
 #[derive(Parser)]
 #[command(name = "seatmate", about = "Control the Seatmate recorder")]
@@ -11,19 +14,62 @@ struct Args {
 #[derive(Subcommand)]
 enum Action {
     /// Start recording, or show the recording already running
-    Start,
+    Start {
+        /// What the participants agreed to; stored with the recording
+        #[arg(long)]
+        consent: Option<String>,
+    },
     /// Stop recording and save the files
     Stop,
     /// Show what the recorder is doing
     Status,
+    /// Follow the recording live
+    Watch,
+    /// Repair an interrupted recording. Do not use on one still being recorded
+    Repair { directory: PathBuf },
 }
 
 fn main() -> anyhow::Result<()> {
-    let command = match Args::parse().action {
-        Action::Start => Command::Start,
-        Action::Stop => Command::Stop,
-        Action::Status => Command::Status,
-    };
-    println!("{}", serde_json::to_string_pretty(&seatmate_proto::send(command)?)?);
+    match Args::parse().action {
+        Action::Start { consent } => print(&send(Command::Start { consent })?),
+        Action::Stop => print(&send(Command::Stop)?),
+        Action::Status => print(&send(Command::Status)?),
+        Action::Watch => {
+            for status in subscribe()? {
+                println!("{}", summary(&status?));
+            }
+            Ok(())
+        }
+        Action::Repair { directory } => {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+            println!("{:#?}", seatmate_session::repair(&directory, now.try_into()?)?);
+            Ok(())
+        }
+    }
+}
+
+fn print(status: &Status) -> anyhow::Result<()> {
+    println!("{}", serde_json::to_string_pretty(status)?);
     Ok(())
+}
+
+fn summary(status: &Status) -> String {
+    let Some(recording) = &status.recording else {
+        return status.notice.clone().unwrap_or_else(|| "not recording".into());
+    };
+    let mut line = format!("{:>7.1}s", recording.elapsed_ms as f64 / 1000.0);
+    for track in &recording.tracks {
+        let bars = "#".repeat((track.level * 20.0).round() as usize);
+        line += &format!("  {} [{bars:<20}]", track.name);
+        if track.gaps > 0 {
+            line += &format!(" {} ms missing", track.missing_ms);
+        }
+        if let Some(warning) = &track.warning {
+            line += &format!(" ! {warning}");
+        }
+    }
+    for warning in &recording.warnings {
+        line += &format!("  ! {warning}");
+    }
+    line
 }

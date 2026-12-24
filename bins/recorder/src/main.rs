@@ -1,12 +1,13 @@
-//! Records audio and nothing else. Runs under launchd so that no other Seatmate process can
-//! take a recording down with it.
-//!
-//! Milestone 1 writes plain WAV. The crash-safe format replaces `track.rs` in milestone 2.
+use std::sync::Arc;
 
-mod server;
-mod session;
-mod track;
+use seatmate_capture::{start_mic, start_system};
+use seatmate_recorder::{Config, DiskLimits};
 
 fn main() -> anyhow::Result<()> {
-    server::run()
+    seatmate_recorder::run(Config {
+        data_dir: seatmate_proto::data_dir()?,
+        mic: Arc::new(|| Ok(Box::new(start_mic()?))),
+        system: Arc::new(|| Ok(Box::new(start_system()?))),
+        disk: DiskLimits::default(),
+    })
 }

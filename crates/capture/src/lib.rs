@@ -1,12 +1,14 @@
 //! Audio capture. Every block carries the host clock time of its first frame, so tracks
 //! recorded from different devices can be placed on one timeline.
 
+#[cfg(feature = "fake")]
+pub mod fake;
 pub mod ring;
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{Capture, start_mic, start_system};
+pub use macos::{Capture, KeepAwake, host_now_ns, start_mic, start_system};
 
 /// A running audio source. Dropping it stops the source.
 pub trait AudioSource {
@@ -16,9 +18,18 @@ pub trait AudioSource {
     /// Returns `None` when nothing is waiting.
     fn read(&mut self, out: &mut Vec<f32>) -> Option<u64>;
 
-    /// Frames lost because the reader fell behind.
-    fn dropped_frames(&self) -> u64;
+    /// The device this source reads from has changed or gone, so it should be reopened.
+    fn is_stale(&self) -> bool {
+        false
+    }
+
+    /// Whether complete digital silence would be suspicious right now.
+    fn sound_expected(&self) -> bool {
+        true
+    }
 }
+
+pub type BoxedSource = Box<dyn AudioSource + Send>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {

@@ -33,9 +33,15 @@ pub enum Event {
         at: u64,
         message: String,
     },
+    /// The computer slept. The timeline does not advance during sleep.
+    Slept {
+        at: u64,
+        seconds: u64,
+    },
     /// The recording ended normally.
     Stopped {
         at: u64,
+        reason: String,
     },
     /// The recording was interrupted and repaired later.
     Recovered {
@@ -49,6 +55,8 @@ pub enum Event {
 /// Appends events. Each one is on disk before `append` returns.
 pub struct EventLog<W: Durable = File> {
     out: W,
+    /// The last write failed and may have left half a line behind.
+    torn: bool,
 }
 
 impl EventLog<File> {
@@ -64,20 +72,23 @@ impl EventLog<File> {
             out.set_len(keep)?;
             out.sync()?;
         }
-        Ok(Self { out })
+        Ok(Self::new(out))
     }
 }
 
 impl<W: Durable> EventLog<W> {
     pub fn new(out: W) -> Self {
-        Self { out }
+        Self { out, torn: false }
     }
 
     pub fn append(&mut self, event: &Event) -> Result<(), Error> {
         let json = serde_json::to_string(event)?;
         // One write call, so a crash cannot mix two events.
-        let line = format!("{:08x} {json}\n", crc32fast::hash(json.as_bytes()));
+        let start = if self.torn { "\n" } else { "" };
+        let line = format!("{start}{:08x} {json}\n", crc32fast::hash(json.as_bytes()));
+        self.torn = true;
         self.out.write_all(line.as_bytes())?;
+        self.torn = false;
         self.out.sync()?;
         Ok(())
     }

@@ -21,6 +21,9 @@ pub struct Info {
     pub format: u32,
     pub id: String,
     pub started_unix_ms: u64,
+    /// Host clock at position 0 of the timeline. Only comparable within the same `boot_id`.
+    pub started_host_ns: u64,
+    pub boot_id: String,
     /// How the user answered the consent prompt.
     pub consent: Option<String>,
 }
@@ -141,8 +144,8 @@ pub struct RepairReport {
     pub damaged: Vec<(PathBuf, Range<usize>)>,
     /// Audio files that could not be read at all. Left in place.
     pub unreadable: Vec<PathBuf>,
-    /// End of the last readable audio on the timeline.
-    pub samples: u64,
+    /// Where the readable audio of each track ends on the timeline.
+    pub ends: BTreeMap<TrackId, u64>,
 }
 
 /// Makes an interrupted recording whole again. Safe to run twice, and on healthy recordings.
@@ -174,7 +177,8 @@ pub fn repair(dir: &Path, now_unix_ms: u64) -> Result<RepairReport, Error> {
         report.damaged.extend(inside.map(|range| (segment.path.clone(), range.clone())));
         if let Some(page) = audio_pages(&layout.scan).last() {
             let samples = page.granule.saturating_sub(layout.pre_skip);
-            report.samples = report.samples.max(segment.at + samples);
+            let end = report.ends.entry(segment.track).or_default();
+            *end = (*end).max(segment.at + samples);
         }
     }
 
@@ -187,6 +191,13 @@ pub fn repair(dir: &Path, now_unix_ms: u64) -> Result<RepairReport, Error> {
         recording.event_log()?.append(&Event::Recovered { unix_ms: now_unix_ms })?;
     }
     Ok(report)
+}
+
+impl RepairReport {
+    /// End of the last readable audio on any track.
+    pub fn samples(&self) -> u64 {
+        self.ends.values().copied().max().unwrap_or(0)
+    }
 }
 
 impl SegmentInfo {

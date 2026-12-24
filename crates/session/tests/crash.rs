@@ -110,8 +110,19 @@ impl Drop for Folder {
     }
 }
 
+fn stopped(at: u64) -> Event {
+    Event::Stopped { at, reason: "user".into() }
+}
+
 fn info() -> Info {
-    Info { format: 1, id: "test".into(), started_unix_ms: 1, consent: Some("everyone".into()) }
+    Info {
+        format: 1,
+        id: "test".into(),
+        started_unix_ms: 1,
+        started_host_ns: 1,
+        boot_id: "boot".into(),
+        consent: Some("everyone".into()),
+    }
 }
 
 #[test]
@@ -187,7 +198,7 @@ fn an_interrupted_recording_is_repaired_and_can_continue() {
 
     let report = repair(&folder.0, 99).unwrap();
     assert!(report.was_interrupted);
-    assert_eq!((report.bytes_cut, report.samples), (16, durable));
+    assert_eq!((report.bytes_cut, report.samples()), (16, durable));
     assert!(SECOND as u64 * 5 - durable <= MAX_LOSS);
 
     // Running it again changes nothing.
@@ -202,13 +213,13 @@ fn an_interrupted_recording_is_repaired_and_can_continue() {
     let mut mic = recording.start_segment(&mut log, TrackId::Mic, at, 30, 40).unwrap();
     mic.push(&signal(SECOND)).unwrap();
     mic.finish().unwrap();
-    log.append(&Event::Stopped { at: at + SECOND as u64 }).unwrap();
+    log.append(&stopped(at + SECOND as u64)).unwrap();
     let segments = Recording::open(&folder.0).unwrap().segments().unwrap();
     assert_eq!(segments.iter().map(|s| (s.segment, s.at)).collect::<Vec<_>>(), [(1, 0), (2, at)]);
     assert_eq!(fs::read(&path).unwrap(), before.0);
     let report = repair(&folder.0, 101).unwrap();
     assert!(!report.was_interrupted);
-    assert_eq!(report.samples, at + SECOND as u64);
+    assert_eq!(report.samples(), at + SECOND as u64);
 }
 
 #[test]
@@ -224,7 +235,7 @@ fn a_lost_or_empty_audio_file_does_not_block_the_rest() {
     fs::write(folder.0.join("mic-0001.opus"), b"").unwrap();
     let report = repair(&folder.0, 5).unwrap();
     assert_eq!(report.unreadable, [folder.0.join("mic-0001.opus")]);
-    assert_eq!(report.samples, SECOND as u64 * 2);
+    assert_eq!(report.samples(), SECOND as u64 * 2);
 }
 
 #[test]
@@ -246,10 +257,10 @@ fn a_damaged_log_line_loses_only_itself() {
     let text = fs::read_to_string(&path).unwrap().replacen("\"at\":1", "\"at\":7", 1);
     fs::write(&path, text).unwrap();
     // Reopening for more events must keep the good line after the damaged one.
-    recording.event_log().unwrap().append(&Event::Stopped { at: 9 }).unwrap();
+    recording.event_log().unwrap().append(&stopped(9)).unwrap();
     let left = recording.events().unwrap();
     assert_eq!(left.len(), 3);
-    assert_eq!(left[2], Event::Stopped { at: 9 });
+    assert_eq!(left[2], stopped(9));
 }
 
 proptest! {

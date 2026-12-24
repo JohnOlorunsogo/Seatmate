@@ -7,11 +7,16 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-hound.workspace = true
 libc.workspace = true
+rubato.workspace = true
 seatmate-capture.workspace = true
 seatmate-proto.workspace = true
+seatmate-session.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+seatmate-capture = { workspace = true, features = ["fake"] }
 
 [lints]
 workspace = true

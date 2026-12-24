@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# A simulated device for tests. Never enabled in shipped builds.
+fake = []
+
 [dependencies]
 rtrb.workspace = true
 thiserror.workspace = true
