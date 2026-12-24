@@ -12,6 +12,7 @@ import {
 } from './api'
 import { clock, details, duration, fullDate, heading, startTime, title } from './format'
 import { DeleteDialog } from './Dialogs'
+import { Mark } from './Mark'
 import { NotesPage, type View, Views } from './Notes'
 import { Player } from './Player'
 
@@ -116,6 +117,7 @@ export function MeetingPage(props: Props) {
   if (!meeting) {
     return (
       <div className="empty">
+        <Mark motion="working" />
         <h1>Saving the recording</h1>
       </div>
     )
@@ -175,6 +177,7 @@ export function MeetingPage(props: Props) {
       <Status meeting={meeting} setup={setup} onOpenSetup={onOpenSetup} onProblem={onProblem} />
       {notes && view && view !== 'transcript' && (
         <NotesPage
+          key={view}
           meeting={meeting}
           found={notes}
           reader={reader}
@@ -254,6 +257,7 @@ function Status({ meeting, setup, onOpenSetup, onProblem }: Pick<Props, 'setup' 
   if (state.name === 'transcribing') {
     return (
       <div className="notice">
+        <Mark motion="working" />
         <p>{state.total ? 'Writing down what was said' : 'Preparing the audio'}</p>
         <progress aria-label="Transcription" max={state.total || 1} value={state.total ? state.done : undefined} />
       </div>

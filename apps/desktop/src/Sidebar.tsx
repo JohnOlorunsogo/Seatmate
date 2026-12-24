@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useState } from 'react'
 import { type Hit, type Meeting, type Recorder, api } from './api'
 import type { Page } from './App'
+import { Mark } from './Mark'
 import { clock, day, duration, matches, startTime, title } from './format'
 
 interface Props {
@@ -37,6 +38,10 @@ export function Sidebar(props: Props) {
   const recording = recorder?.recording
   return (
     <nav aria-label="Meetings">
+      <div className="brand" data-tauri-drag-region>
+        <Mark />
+        <span>Seatmate</span>
+      </div>
       <div className="top">
         {recording ? (
           <button
@@ -54,13 +59,18 @@ export function Sidebar(props: Props) {
             Record a meeting
           </button>
         )}
-        <input
-          type="search"
-          placeholder="Search what was said"
-          aria-label="Search what was said"
-          value={words}
-          onChange={(event) => setWords(event.target.value)}
-        />
+        <div className="search">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <path d="M9.5 9.5l3 3M10.5 6a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0z" />
+          </svg>
+          <input
+            type="search"
+            placeholder="Search what was said"
+            aria-label="Search what was said"
+            value={words}
+            onChange={(event) => setWords(event.target.value)}
+          />
+        </div>
       </div>
       <div className="list">
         {query ? (
@@ -106,7 +116,12 @@ function State({ meeting }: { meeting: Meeting }) {
   if (state.name === 'waiting') return <span className="tag">Waiting</span>
   if (state.name === 'transcribing') {
     const percent = state.total ? ` ${Math.floor((100 * state.done) / state.total)}%` : ''
-    return <span className="tag">Transcribing{percent}</span>
+    return (
+      <span className="tag">
+        <Mark motion="working" />
+        Transcribing{percent}
+      </span>
+    )
   }
   return meeting.interrupted ? <span className="tag">Recovered</span> : null
 }

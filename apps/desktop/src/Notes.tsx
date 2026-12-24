@@ -1,5 +1,6 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useState } from 'react'
 import { type Item, type Meeting, type MeetingNotes, type Notes, type Reader, api } from './api'
+import { Mark } from './Mark'
 import { clock, details, duration, fullDate, startTime } from './format'
 
 export type View = 'summary' | 'minutes' | 'transcript'
@@ -12,7 +13,12 @@ const VIEWS: [View, string][] = [
 
 export function Views({ view, onView }: { view: View; onView: (view: View) => void }) {
   return (
-    <div className="views" role="group" aria-label="Show">
+    <div
+      className="views"
+      role="group"
+      aria-label="Show"
+      style={{ '--at': VIEWS.findIndex(([name]) => name === view) } as CSSProperties}
+    >
       {VIEWS.map(([name, label]) => (
         <button key={name} aria-pressed={name === view} onClick={() => onView(name)}>
           {label}
@@ -44,6 +50,7 @@ export function NotesPage(props: Props) {
     <div className="notes">
       {state.name === 'running' && (
         <div className="notice">
+          <Mark motion="working" />
           <p>{notes ? 'Writing a new version' : 'Writing the summary and minutes'}</p>
           <progress
             aria-label="Summary"

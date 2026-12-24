@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3a38" />
+      <stop offset="1" stop-color="#121818" />
+    </linearGradient>
+    <!-- The light over the table. -->
+    <radialGradient id="light" cx=".5" cy=".12" r=".8">
+      <stop offset="0" stop-color="#ffe9c4" stop-opacity=".34" />
+      <stop offset=".55" stop-color="#ffe9c4" stop-opacity=".07" />
+      <stop offset="1" stop-color="#ffe9c4" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".28" />
+      <stop offset=".4" stop-color="#fff" stop-opacity=".04" />
+    </linearGradient>
+    <linearGradient id="felt" gradientUnits="userSpaceOnUse" x1="0" y1="8" x2="0" y2="58">
+      <stop offset="0" stop-color="#8ddbbb" />
+      <stop offset="1" stop-color="#4fa585" />
+    </linearGradient>
+    <linearGradient id="brass" gradientUnits="userSpaceOnUse" x1="0" y1="42" x2="0" y2="92">
+      <stop offset="0" stop-color="#f3c17e" />
+      <stop offset="1" stop-color="#cc8d42" />
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#plate)" />
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#light)" />
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#edge)" stroke-width="6" />
+  <g transform="translate(222 222) scale(5.8)" fill="none" stroke-width="15" stroke-linecap="round">
+    <path stroke="url(#felt)" d="M79 16H39a17 17 0 0 0 0 34h1" />
+    <path stroke="url(#brass)" d="M21 84h40a17 17 0 0 0 0-34h-1" />
+  </g>
+</svg>

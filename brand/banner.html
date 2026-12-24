@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  body { position: relative; margin: 0; width: 1280px; height: 640px; overflow: hidden; color: #e8ebe8; font-family: system-ui; -webkit-font-smoothing: antialiased;
+    background: radial-gradient(760px 520px at 24% -12%, rgb(255 233 196 / 0.2), transparent 70%), linear-gradient(#22302e, #101515); }
+  .name { position: absolute; left: 72px; top: 148px; }
+  .name svg { display: block; width: 92px; margin: 0 0 30px -10px; overflow: visible; }
+  h1 { margin: 0; font: 500 92px / 1 ui-serif; letter-spacing: -0.025em; }
+  p { margin: 22px 0 0; width: 430px; font: 400 25px / 1.42 system-ui; color: #b9c2be; }
+  .picture { position: absolute; border-radius: 13px; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.13), 0 30px 70px rgb(0 0 0 / 0.55); overflow: hidden; }
+  .picture img { display: block; width: 100%; }
+  i { position: absolute; left: 13px; top: 14px; width: 10px; height: 10px; border-radius: 50%; background: #ff5f57; }
+  i + i { left: 30px; background: #febc2e; }
+  i + i + i { left: 47px; background: #28c840; }
+  .back { left: 740px; top: 56px; width: 800px; }
+  .front { left: 604px; top: 206px; width: 800px; }
+  .lanes { position: absolute; left: 0; bottom: 44px; width: 604px; height: 34px; }
+</style>
+<svg class="lanes" viewBox="0 0 604 34"></svg>
+<div class="picture back"><img src="../target/brand/summary.png" /><i></i><i></i><i></i></div>
+<div class="picture front"><img src="../target/brand/recording.png" /><i></i><i></i><i></i></div>
+<div class="name">
+  <svg viewBox="0 0 100 100" fill="none" stroke-width="15" stroke-linecap="round">
+    <path stroke="#6fbf9f" d="M79 16H39a17 17 0 0 0 0 34h1" />
+    <path stroke="#dda45c" d="M21 84h40a17 17 0 0 0 0-34h-1" />
+  </svg>
+  <h1>Seatmate</h1>
+  <p>Both sides of the meeting, written down on your own Mac.</p>
+</div>
+<script>
+  // A conversation: the two sides take turns, now and then at once.
+  let x = -20
+  let bars = ''
+  for (let turn = 0; x < 604; turn++) {
+    const width = 14 + ((turn * 37) % 11) * 8
+    const mine = turn % 2 === 0
+    bars += `<rect x="${x}" y="${mine ? 0 : 20}" width="${width}" height="13" rx="6.5" fill="${mine ? '#6fbf9f' : '#dda45c'}" />`
+    x += width + (turn % 5 === 3 ? -10 : 8)
+  }
+  document.querySelector('.lanes').innerHTML = bars
+</script>

@@ -45,6 +45,7 @@ export function Player({ audio, src, lines, duration_ms, position_ms, onPosition
     return () => removeEventListener('keydown', onKey)
   })
 
+  const played = `${(100 * position_ms) / duration_ms}%`
   return (
     <footer className="player">
       <audio
@@ -61,14 +62,19 @@ export function Player({ audio, src, lines, duration_ms, position_ms, onPosition
       ) : (
         <>
           <button className="play" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              {playing ? <path d="M4 3h3v10H4zM9 3h3v10H9z" /> : <path d="M5 2.5v11l8.5-5.5z" />}
+            {/* Both are there, so that one can turn into the other. */}
+            <svg className={playing ? undefined : 'on'} viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M5 2.5v11l8.5-5.5z" />
+            </svg>
+            <svg className={playing ? 'on' : undefined} viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 3h3v10H4zM9 3h3v10H9z" />
             </svg>
           </button>
           <span className="time">{clock(position_ms)}</span>
           <div className="ribbon">
             <Ribbon lines={lines} duration_ms={duration_ms} />
-            <div className="needle" style={{ left: `${(100 * position_ms) / duration_ms}%` }} />
+            {position_ms > 0 && <div className="ahead" style={{ left: played }} />}
+            <div className="needle" style={{ left: played }} />
             <input
               type="range"
               aria-label="Position in the recording"

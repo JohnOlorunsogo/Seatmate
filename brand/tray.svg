@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" stroke="#000" stroke-width="15" stroke-linecap="round">
+  <!-- macOS colours this one itself, so only its shape counts. -->
+  <path d="M79 16H39a17 17 0 0 0 0 34h1M21 84h40a17 17 0 0 0 0-34h-1" transform="translate(6 6) scale(.88)" />
+</svg>

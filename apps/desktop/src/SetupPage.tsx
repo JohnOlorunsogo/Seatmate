@@ -84,7 +84,14 @@ function Step({ title, done, children }: { title: string; done: boolean; childre
     <li className={done ? 'done' : undefined}>
       <h2>
         {title}
-        {done && <span className="tag good">Ready</span>}
+        {done && (
+          <span className="tag good">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path pathLength="1" d="M2 6.5l2.8 2.8L10 3.5" />
+            </svg>
+            Ready
+          </span>
+        )}
       </h2>
       {children}
     </li>

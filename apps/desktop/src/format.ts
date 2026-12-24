@@ -16,7 +16,7 @@ export function duration(ms: number): string {
 }
 
 const time = (ms: number) =>
-  new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
 const date = (ms: number, options: Intl.DateTimeFormatOptions = {}) =>
   new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...options })

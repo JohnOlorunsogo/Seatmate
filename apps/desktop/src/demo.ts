@@ -22,9 +22,16 @@ const TALK: [Line['speaker'], string][] = [
   ['me', 'Agreed. I’ll write to them this afternoon and copy both of you.'],
 ]
 
-const lines: Line[] = Array.from({ length: 6 }, () => TALK)
+// Turns of uneven length, one soon after the other, for 31 minutes.
+let end = 2_000
+const lines: Line[] = Array.from({ length: 14 }, () => TALK)
   .flat()
-  .map(([speaker, text], i) => ({ speaker, text, start_ms: 4_000 + i * 30_000, end_ms: 4_000 + i * 30_000 + text.length * 190 }))
+  .map(([speaker, text], i) => {
+    const start_ms = end + (i % 7 === 6 ? 9_000 : 1_500)
+    end = start_ms + 4_000 + ((i * 7919) % 13) * 1_100
+    return { speaker, text, start_ms, end_ms: end }
+  })
+const at = (line: number) => lines[line]!.start_ms
 
 const meeting = (id: string, ago: number, length: number, more: Partial<Meeting> = {}): Meeting => ({
   id, title: null, started_unix_ms: minutesAgo(ago), duration_ms: length * MINUTE,
@@ -37,22 +44,41 @@ const meetings: Meeting[] = [
   meeting('recovered', 60 * 28, 62, { title: 'Interview: operations lead', interrupted: true }),
   meeting('waiting', 60 * 24 * 6, 25, { state: { name: 'waiting' } }),
 ]
+// `?tour` shows an ordinary week, for the pictures in the README.
+const tour = location.search.includes('tour')
+if (tour) {
+  const on = (days: number, hour: number, minute: number, id: string, length: number, title: string) => {
+    const began = new Date()
+    began.setDate(began.getDate() - days)
+    began.setHours(hour, minute)
+    return meeting(id, 0, length, { title, started_unix_ms: began.getTime() })
+  }
+  meetings.splice(0, meetings.length,
+    on(0, 11, 0, 'delivery', 31, 'Delivery dates with Amaka and Kwame'),
+    on(0, 9, 15, 'standup', 14, 'Morning stand-up'),
+    on(1, 15, 30, 'recovered', 62, 'Interview: operations lead'),
+    on(1, 10, 0, 'rent', 22, 'Warehouse rent, Tema'),
+    on(3, 14, 0, 'review', 48, 'Quarterly review'),
+    on(3, 9, 30, 'supplier', 37, 'Supplier call: packaging'),
+    on(4, 13, 0, 'onboarding', 26, 'Onboarding Zainab'),
+  )
+}
 
 const item = (start_ms: number, text: string) => ({ start_ms, text })
 const written: Notes = {
   overview: 'The first container clears the port on Tuesday, so the shops should have stock by Friday. The budget is about four percent over, mostly because of fuel, and the client will be told today instead of in January.',
-  highlights: [item(94_000, 'The first container clears the port on Tuesday.'), item(244_000, 'The budget is four percent over.')],
+  highlights: [item(at(3), 'The first container clears the port on Tuesday.'), item(at(8), 'The budget is four percent over.')],
   topics: [
-    { title: 'Delivery dates', points: [item(94_000, 'The first container clears the port on Tuesday, and the shops should have stock by Friday at the latest.'), item(124_000, 'This only works if the papers go in today.')] },
-    { title: 'Budget', points: [item(244_000, 'Costs are about four percent over budget, mostly because of fuel.')] },
+    { title: 'Delivery dates', points: [item(at(3), 'The first container clears the port on Tuesday, and the shops should have stock by Friday at the latest.'), item(at(4), 'This only works if the papers go in today.')] },
+    { title: 'Budget', points: [item(at(8), 'Costs are about four percent over budget, mostly because of fuel.')] },
   ],
-  decisions: [item(274_000, 'Tell the client about the higher costs now and not in January.')],
+  decisions: [item(at(9), 'Tell the client about the higher costs now and not in January.')],
   actions: [
-    { ...item(154_000, 'Send the papers for the first container.'), owner: 'Me', due: 'before lunch' },
-    { ...item(184_000, 'Sign for the second container.'), owner: 'Kwame', due: null },
-    { ...item(274_000, 'Write to the client about the budget and copy both others.'), owner: 'Me', due: 'this afternoon' },
+    { ...item(at(5), 'Send the papers for the first container.'), owner: 'Me', due: 'before lunch' },
+    { ...item(at(6), 'Sign for the second container.'), owner: 'Kwame', due: null },
+    { ...item(at(9), 'Write to the client about the budget.'), owner: 'Me', due: 'this afternoon' },
   ],
-  questions: [item(184_000, 'What is the invoice number for the second container?')],
+  questions: [item(at(6), 'What is the invoice number for the second container?')],
 }
 const notes: Record<string, MeetingNotes> = {
   delivery: { state: { name: 'ready' }, notes: written, model: 'google/gemma-4-e4b' },
@@ -69,7 +95,7 @@ const settings: Settings = {
 const usual = structuredClone(settings)
 
 const setup: Setup = {
-  sound_checked: false,
+  sound_checked: tour,
   model_name: 'Parakeet TDT v3, compressed', model_licence: 'CC-BY-4.0 (NVIDIA)',
   model_bytes: 660_024_212, model_installed: true, downloading: false, downloaded_bytes: 0,
   download_error: null, engine_problem: null,
@@ -95,6 +121,7 @@ const commands: Record<string, (args: any) => unknown> = {
   correct: ({ position, after }) => void (lines[position]!.text = after),
   search: ({ words }): Hit[] =>
     lines
+      .slice(0, TALK.length)
       .filter((line) => line.text.toLowerCase().includes(words.toLowerCase()))
       .slice(0, 8)
       .map((line) => ({
@@ -145,7 +172,7 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   recorder: () => structuredClone(recorder),
   start: () => {
-    const begun = Date.now()
+    const begun = Date.now() - (tour ? 12 * MINUTE : 0)
     timer = setInterval(() => {
       const elapsed_ms = Date.now() - begun
       recorder.recording = { id: 'live', elapsed_ms, warnings: [], tracks: tracks(elapsed_ms / 1000) }

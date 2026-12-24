@@ -9,6 +9,7 @@ import {
   on,
 } from './api'
 import { ConsentDialog, QuitDialog } from './Dialogs'
+import { Mark } from './Mark'
 import { MeetingPage } from './MeetingPage'
 import { RecordingPage } from './RecordingPage'
 import { SetupPage, isReady } from './SetupPage'
@@ -137,6 +138,8 @@ export function App() {
         onProblem={fail}
       />
       <main>
+        {/* The window has no title bar, so this is where to grab it. */}
+        <div className="grip" data-tauri-drag-region />
         {problem && (
           <div className="notice bad" role="alert">
             <p>{problem}</p>
@@ -174,6 +177,7 @@ export function App() {
           meetings &&
           setup && (
             <div className="empty">
+              <Mark motion="drawn" />
               <h1>Nothing recorded yet</h1>
               <p>
                 Join a call in any app, then press Record. Seatmate writes down both sides when

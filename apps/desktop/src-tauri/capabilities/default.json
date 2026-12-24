@@ -1,6 +1,10 @@
 {
   "identifier": "default",
-  "description": "The window can call Seatmate's own commands and listen to its events, nothing else.",
+  "description": "The window can call Seatmate's own commands, listen to its events and be moved, nothing else.",
   "windows": ["main"],
-  "permissions": ["core:event:default"]
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
 }

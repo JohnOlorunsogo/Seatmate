@@ -10,6 +10,9 @@ use std::process::{Child, Command};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use objc2::msg_send;
+use objc2::runtime::AnyObject;
+use objc2_foundation::NSRect;
 use seatmate_proto::send;
 use seatmate_session::{Event, Info, Recording, SAMPLE_RATE, TrackId};
 use seatmate_store::{Meeting, Settings, Speaker, Store, Transcript, Utterance};
@@ -90,6 +93,7 @@ fn move_aside(folder: &Path) -> anyhow::Result<()> {
 fn use_the_app(window: &Window, store: &Path) {
     // Without a speech model, Setup comes first.
     window.wait("setup", "document.querySelector('.setup')");
+    the_name_stands_beside_the_window_buttons(window);
     window.run(
         "window.refused = [];
          addEventListener('securitypolicyviolation', (e) => refused.push(e.blockedURI))",
@@ -265,6 +269,40 @@ fn summarise(window: &Window, store: &Store) {
     window
         .wait("the names", "document.querySelector('#attendees').defaultValue === 'Tunde, Amaka'");
     assert_eq!(store.meeting("a").unwrap().unwrap().attendees.as_deref(), Some("Tunde, Amaka"));
+}
+
+/// The window has no title bar: macOS draws its three buttons on top of the page.
+fn the_name_stands_beside_the_window_buttons(window: &Window) {
+    let (send, receive) = mpsc::channel();
+    let webview = window.0.get_webview_window("main").unwrap();
+    let main = webview.clone();
+    let measure = move || {
+        let window = main.ns_window().unwrap().cast::<AnyObject>();
+        // SAFETY: this runs on the main thread, and the window outlives it. Button 2 is the
+        // rightmost, for zooming.
+        let (button, page) = unsafe {
+            let button: *mut AnyObject = msg_send![window, standardWindowButton: 2_usize];
+            let bounds: NSRect = msg_send![button, bounds];
+            let nowhere = std::ptr::null_mut::<AnyObject>();
+            let button: NSRect = msg_send![button, convertRect: bounds, toView: nowhere];
+            let page: *mut AnyObject = msg_send![window, contentView];
+            let page: NSRect = msg_send![page, frame];
+            (button, page)
+        };
+        let middle = page.size.height - button.origin.y - button.size.height / 2.0;
+        send.send((button.origin.x + button.size.width, middle)).unwrap();
+    };
+    webview.run_on_main_thread(measure).unwrap();
+    let (right, middle) = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    let logo = |side: &str| -> f64 {
+        let place =
+            format!("document.querySelector('.brand .mark').getBoundingClientRect().{side}");
+        window.ask(&place).parse().unwrap()
+    };
+    let (left, center) = (logo("left"), f64::midpoint(logo("top"), logo("bottom")));
+    println!("window buttons end at {right}, {middle}; the logo starts at {left}, {center}");
+    assert!((6.0..20.0).contains(&(left - right)), "buttons end at {right}, logo at {left}");
+    assert!((middle - center).abs() < 1.5, "buttons at {middle}, logo at {center}");
 }
 
 /// Adds to the list of filler words, takes from it, and goes back to the original.
