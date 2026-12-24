@@ -86,6 +86,17 @@ impl Recording {
         }
     }
 
+    /// Whether the recording was stopped, or repaired after an interruption, and nothing was
+    /// recorded since.
+    pub fn is_closed(&self) -> Result<bool, Error> {
+        let events = self.events()?;
+        let closed =
+            |event: &Event| matches!(event, Event::Stopped { .. } | Event::Recovered { .. });
+        let started = |event: &Event| matches!(event, Event::SegmentStarted { .. });
+        let last_start = events.iter().rposition(started);
+        Ok(events.iter().skip(last_start.map_or(0, |i| i + 1)).any(closed))
+    }
+
     /// Starts the next segment of a track at `at` on the timeline.
     pub fn start_segment(
         &self,
@@ -182,11 +193,7 @@ pub fn repair(dir: &Path, now_unix_ms: u64) -> Result<RepairReport, Error> {
         }
     }
 
-    let events = recording.events()?;
-    let closed = |event: &&Event| matches!(event, Event::Stopped { .. } | Event::Recovered { .. });
-    let last_start = events.iter().rposition(|event| matches!(event, Event::SegmentStarted { .. }));
-    report.was_interrupted =
-        !events.iter().skip(last_start.map_or(0, |i| i + 1)).any(|event| closed(&event));
+    report.was_interrupted = !recording.is_closed()?;
     if report.was_interrupted {
         recording.event_log()?.append(&Event::Recovered { unix_ms: now_unix_ms })?;
     }

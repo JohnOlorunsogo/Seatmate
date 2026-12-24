@@ -1,0 +1,40 @@
+use anyhow::Context;
+use clap::Parser;
+use seatmate_asr::load_model;
+use seatmate_engine::{Config, run};
+
+#[derive(Parser)]
+#[command(about = "Transcribes finished recordings")]
+struct Args {
+    /// Model for new meetings
+    #[arg(long, default_value = seatmate_models::DEFAULT)]
+    model: String,
+    /// Quit once everything is transcribed
+    #[arg(long)]
+    until_idle: bool,
+}
+
+fn main() -> anyhow::Result<()> {
+    let args = Args::parse();
+    let data_dir = seatmate_proto::data_dir()?;
+    let models = data_dir.join("models");
+    // Without this check, new meetings would all be marked as failed.
+    let model = seatmate_models::find(&args.model).context("unknown speech model")?;
+    if model.installed(&models).is_none() {
+        anyhow::bail!("install the speech model first: seatmate install {}", model.id);
+    }
+    // Leaves some cores for the call and the rest of the computer.
+    let threads = std::thread::available_parallelism()?.get().saturating_sub(4).clamp(2, 6);
+    run(&Config {
+        data_dir,
+        model: args.model,
+        load_model: Box::new(move |runtime, id| {
+            let model = seatmate_models::find(id).with_context(|| format!("unknown model {id}"))?;
+            let folder = model
+                .installed(&models)
+                .with_context(|| format!("the speech model {} is not installed", model.name))?;
+            load_model(runtime, id, &folder, threads)
+        }),
+        until_idle: args.until_idle,
+    })
+}

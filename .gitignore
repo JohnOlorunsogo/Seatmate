@@ -5,3 +5,5 @@ dist/
 # Voice recordings and models never go in git
 /testdata/private/
 *.onnx
+/models/
+!/crates/asr/assets/*.onnx

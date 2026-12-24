@@ -1,0 +1,28 @@
+[package]
+name = "seatmate-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+whisper = ["seatmate-asr/whisper"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+seatmate-asr.workspace = true
+seatmate-models.workspace = true
+seatmate-proto.workspace = true
+seatmate-session.workspace = true
+seatmate-store.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[[example]]
+name = "fake_engine"

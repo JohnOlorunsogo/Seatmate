@@ -1,3 +1,5 @@
+mod library;
+
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,6 +29,28 @@ enum Action {
     Watch,
     /// Repair an interrupted recording. Do not use on one still being recorded
     Repair { directory: PathBuf },
+    /// Transcribe all new recordings, or one meeting again
+    Transcribe {
+        meeting: Option<String>,
+        #[arg(long, default_value = seatmate_models::DEFAULT)]
+        model: String,
+    },
+    /// List meetings
+    Meetings,
+    /// Print a transcript as Markdown
+    Show { meeting: String },
+    /// Search all transcripts
+    Search { words: Vec<String> },
+    /// List speech models
+    Models,
+    /// Download and install a speech model
+    Install {
+        #[arg(default_value = seatmate_models::DEFAULT)]
+        model: String,
+        /// Copy the files from this folder instead of downloading them
+        #[arg(long)]
+        from: Option<PathBuf>,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -45,6 +69,12 @@ fn main() -> anyhow::Result<()> {
             println!("{:#?}", seatmate_session::repair(&directory, now.try_into()?)?);
             Ok(())
         }
+        Action::Transcribe { meeting, model } => library::transcribe(meeting.as_deref(), &model),
+        Action::Meetings => library::meetings(),
+        Action::Show { meeting } => library::show(&meeting),
+        Action::Search { words } => library::search(&words.join(" ")),
+        Action::Models => library::models(),
+        Action::Install { model, from } => library::install(&model, from.as_deref()),
     }
 }
 

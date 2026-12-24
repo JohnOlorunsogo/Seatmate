@@ -9,7 +9,9 @@ publish.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 seatmate-proto.workspace = true
+seatmate-models.workspace = true
 seatmate-session.workspace = true
+seatmate-store.workspace = true
 serde_json.workspace = true
 
 [lints]
