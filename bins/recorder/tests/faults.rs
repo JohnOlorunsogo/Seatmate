@@ -167,8 +167,6 @@ fn an_hour_with_a_drifting_clock_stays_aligned() {
 #[test]
 fn complete_silence_is_flagged_within_ten_seconds_and_retried_gently() {
     let mut rig = Rig::new(48_000);
-    rig.run(20.0);
-    assert_eq!(rig.engine.warning(rig.now()), None);
     rig.device.set(|settings| settings.muted = true);
     let seconds = rig.run_until_warning(true);
     assert!((5.0..=10.0).contains(&seconds), "took {seconds} s");
@@ -184,6 +182,29 @@ fn complete_silence_is_flagged_within_ten_seconds_and_retried_gently() {
     assert_eq!(rig.engine.output.missing, 0);
     let (_folder, recording) = rig.finish();
     assert_eq!(decode(&recording, TrackId::Mic).len(), 1);
+}
+
+#[test]
+fn a_pause_after_sound_is_mentioned_without_a_warning() {
+    let mut rig = Rig::new(48_000);
+    rig.run(20.0);
+    assert_eq!(rig.engine.pause_ms(rig.now()), None);
+    let opened = rig.device.times_opened();
+    rig.device.set(|settings| settings.muted = true);
+    rig.run(10.0);
+    let pause = rig.engine.pause_ms(rig.now()).unwrap();
+    assert!((9_000..=10_100).contains(&pause), "{pause} ms");
+    rig.run(300.0);
+    assert_eq!(rig.engine.warning(rig.now()), None);
+    // It looks the same as a broken connection, so it still reconnects.
+    assert!(rig.device.times_opened() > opened);
+
+    rig.device.set(|settings| settings.muted = false);
+    rig.run(1.0);
+    assert_eq!(rig.engine.pause_ms(rig.now()), None);
+    // Other faults still get a warning.
+    rig.device.set(|settings| settings.stalled = true);
+    assert!(rig.run_until_warning(true) < 2.5);
 }
 
 #[test]

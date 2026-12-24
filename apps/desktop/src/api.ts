@@ -44,6 +44,8 @@ export interface Track {
   state: 'opening' | 'recording' | 'finished' | 'failed'
   level: number
   warning: string | null
+  /** Complete silence for this long, after there was sound. */
+  pause_ms?: number
 }
 
 export interface Recording {

@@ -91,6 +91,9 @@ pub struct TrackStatus {
     pub missing_ms: u64,
     pub gaps: u32,
     pub warning: Option<String>,
+    /// Complete silence for this long, after there was sound. Usually just a pause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_ms: Option<u64>,
 }
 
 impl TrackStatus {
@@ -103,6 +106,7 @@ impl TrackStatus {
             missing_ms: 0,
             gaps: 0,
             warning: None,
+            pause_ms: None,
         }
     }
 }

@@ -111,6 +111,8 @@ pub struct Engine {
     retry_at: u64,
     next_check: u64,
     silent_since: Option<u64>,
+    /// Any sound at all has arrived, so permissions and connections are in order.
+    heard: bool,
     silence_retries: u32,
     silence_retry_at: u64,
     open_error: Option<String>,
@@ -134,6 +136,7 @@ impl Engine {
             retry_at: 0,
             next_check: 0,
             silent_since: None,
+            heard: false,
             silence_retries: 0,
             silence_retry_at: 0,
             open_error: None,
@@ -164,7 +167,15 @@ impl Engine {
         if now.saturating_sub(current.last_block) >= STALLED_AFTER {
             return Some("the audio device stopped responding, reconnecting".into());
         }
-        self.is_silent(now).then(|| "no sound is arriving, only complete silence".into())
+        let never_heard = !self.heard && self.is_silent(now);
+        never_heard.then(|| "no sound is arriving, only complete silence".into())
+    }
+
+    /// Length of the current complete silence, if there was sound before. Most likely nobody is
+    /// speaking: call apps play perfect silence during pauses.
+    pub fn pause_ms(&self, now: u64) -> Option<u64> {
+        let since = self.silent_since.filter(|_| self.heard && self.is_silent(now))?;
+        Some(now.saturating_sub(since) / 1_000_000)
     }
 
     fn is_silent(&self, now: u64) -> bool {
@@ -256,6 +267,7 @@ impl Engine {
         let peak = self.block.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         self.peak = self.peak.max(peak);
         if peak > 0.0 {
+            self.heard = true;
             self.silent_since = None;
             self.silence_retries = 0;
             self.silence_retry_at = 0;

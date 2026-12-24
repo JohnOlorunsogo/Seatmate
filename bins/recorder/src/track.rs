@@ -108,7 +108,7 @@ impl Track {
 
 /// Copies the engine's condition to the status. Returns whether the track should stop.
 fn publish(engine: &mut Engine, now: u64, shared: &Shared) -> bool {
-    let (peak, warning) = (engine.take_peak(), engine.warning(now));
+    let (peak, warning, pause_ms) = (engine.take_peak(), engine.warning(now), engine.pause_ms(now));
     let mut state = shared.lock();
     let status = &mut state.status;
     if engine.is_live() {
@@ -120,5 +120,6 @@ fn publish(engine: &mut Engine, now: u64, shared: &Shared) -> bool {
     status.missing_ms = engine.output.missing * 1000 / u64::from(SAMPLE_RATE);
     status.gaps = engine.output.gaps;
     status.warning = warning;
+    status.pause_ms = pause_ms;
     state.stop
 }

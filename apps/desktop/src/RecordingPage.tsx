@@ -37,6 +37,7 @@ export function RecordingPage({ recorder, stopping, onStop }: Props) {
       track.warning ? [`${SIDE[track.name]}: ${track.warning}`] : [],
     ),
   ]
+  const quiet = recording.tracks.filter((track) => track.pause_ms !== undefined && !track.warning)
   const opening = recording.tracks.filter((track) => track.state === 'opening')
   return (
     <div className="recording">
@@ -58,9 +59,17 @@ export function RecordingPage({ recorder, stopping, onStop }: Props) {
       <button className="stop" disabled={stopping} onClick={onStop}>
         {stopping ? 'Saving…' : 'Stop recording'}
       </button>
-      <p className="note">
-        You can close this window. Recording goes on, and the menu bar shows the time.
-      </p>
+      {quiet.length === 0 ? (
+        <p className="note">
+          You can close this window. Recording goes on, and the menu bar shows the time.
+        </p>
+      ) : (
+        // In place of the line above, so that the button stays where it is.
+        <p className="note time">
+          {quiet.map((track) => `${SIDE[track.name]}: quiet for ${clock(track.pause_ms!)}. `)}
+          That is normal while nobody is speaking.
+        </p>
+      )}
     </div>
   )
 }
