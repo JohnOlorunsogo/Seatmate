@@ -75,6 +75,22 @@ export function App() {
     }
   }
 
+  const remove = async (id: string) => {
+    try {
+      await api.delete(id)
+      setMeetings((shown) => shown?.filter((meeting) => meeting.id !== id))
+      // On to the latest one, unless something else was opened meanwhile.
+      const next = meetings?.find((meeting) => meeting.id !== id)
+      setPage((page) =>
+        page && !(page.name === 'meeting' && page.id === id)
+          ? page
+          : next && { name: 'meeting', id: next.id },
+      )
+    } catch (error) {
+      fail(error)
+    }
+  }
+
   return (
     <div className="app">
       <Sidebar
@@ -113,6 +129,7 @@ export function App() {
             at_ms={shown.at_ms}
             setup={setup}
             onOpenSetup={() => setPage({ name: 'setup' })}
+            onDelete={remove}
             onProblem={fail}
           />
         ) : (

@@ -101,6 +101,7 @@ export const api = {
     invoke<void>('correct', { id, position, before, after }),
   search: (words: string) => invoke<Hit[]>('search', { words }),
   retry: (id: string) => invoke<void>('retry', { id }),
+  delete: (id: string) => invoke<void>('delete', { id }),
   export: (id: string, heading: string) => invoke<boolean>('export', { id, heading }),
   recorder: () => invoke<Recorder>('recorder'),
   start: (consent: string) => invoke<void>('start', { consent }),

@@ -70,6 +70,11 @@ const commands: Record<string, (args: any) => unknown> = {
         excerpt: line.text.replace(new RegExp(words.replace(/\W/g, '\\$&'), 'i'), '[$&]'),
       })),
   retry: () => {},
+  delete: async ({ id }) => {
+    await wait(300)
+    meetings.splice(meetings.findIndex((meeting) => meeting.id === id), 1)
+    void emit('library')
+  },
   export: () => true,
   recorder: () => structuredClone(recorder),
   start: () => {

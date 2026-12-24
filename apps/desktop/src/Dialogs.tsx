@@ -77,6 +77,42 @@ export function ConsentDialog({ onClose, onProblem }: ConsentProps) {
   )
 }
 
+interface DeleteProps {
+  title: string
+  hasTranscript: boolean
+  onClose: () => void
+  onDelete: () => Promise<void>
+}
+
+export function DeleteDialog({ title, hasTranscript, onClose, onDelete }: DeleteProps) {
+  const [deleting, setDeleting] = useState(false)
+  return (
+    <Dialog onClose={onClose}>
+      <h2 id="dialog-title">Delete “{title}”?</h2>
+      <p>
+        The recording moves to the Trash.
+        {hasTranscript &&
+          ' The transcript and your corrections are deleted for good. Export them first if you want to keep them.'}
+      </p>
+      <div className="actions">
+        <button disabled={deleting} onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          className="primary"
+          disabled={deleting}
+          onClick={() => {
+            setDeleting(true)
+            void onDelete().finally(onClose)
+          }}
+        >
+          Delete
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
 export function QuitDialog({ onClose, onQuit }: { onClose: () => void; onQuit: () => void }) {
   return (
     <Dialog onClose={onClose}>

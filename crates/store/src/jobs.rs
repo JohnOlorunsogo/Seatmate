@@ -2,9 +2,9 @@
 //! as running when the engine starts was interrupted.
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::{Result, Store, Transcript, Word, transcripts};
+use crate::{Error, Result, Store, Transcript, Word, transcripts};
 
 /// Tries without any progress before a job is given up.
 pub const MAX_ATTEMPTS: u32 = 3;
@@ -98,10 +98,9 @@ impl Store {
         Ok(Some(self.connection.query_row(&format!("{JOB} WHERE id = ?1"), [id], job)?))
     }
 
-    pub fn set_piece_count(&self, job: i64, total: u32) -> Result<()> {
-        self.connection
-            .execute("UPDATE jobs SET pieces_total = ?2 WHERE id = ?1", params![job, total])?;
-        Ok(())
+    /// Fails with [`Error::Deleted`] if the meeting is gone.
+    pub fn set_piece_count(&self, job: &Job, total: u32) -> Result<()> {
+        update(&self.connection, job, &format!("pieces_total = {total}"))
     }
 
     /// The words of a piece finished earlier, if any.
@@ -112,24 +111,26 @@ impl Store {
         Ok(words.map(|words| serde_json::from_str(&words)).transpose()?)
     }
 
-    pub fn save_piece(&mut self, job: i64, piece: &str, words: &[Word]) -> Result<()> {
+    /// Fails with [`Error::Deleted`] if the meeting is gone.
+    pub fn save_piece(&mut self, job: &Job, piece: &str, words: &[Word]) -> Result<()> {
         let words = serde_json::to_string(words)?;
         let change = self.connection.transaction()?;
+        update(&change, job, "attempts = 1")?;
         change.execute(
             "INSERT OR REPLACE INTO pieces (job_id, piece, words) VALUES (?1, ?2, ?3)",
-            params![job, piece, words],
+            params![job.id, piece, words],
         )?;
-        change.execute("UPDATE jobs SET attempts = 1 WHERE id = ?1", [job])?;
         change.commit()?;
         Ok(())
     }
 
-    /// Saves the transcript and closes the job, together.
-    pub fn finish_job(&mut self, job: i64, transcript: &Transcript) -> Result<()> {
+    /// Saves the transcript and closes the job, together. Fails with [`Error::Deleted`] if the
+    /// meeting is gone.
+    pub fn finish_job(&mut self, job: &Job, transcript: &Transcript) -> Result<()> {
         let change = self.connection.transaction()?;
+        update(&change, job, "state = 'done', error = NULL")?;
         transcripts::insert(&change, transcript)?;
-        change.execute("DELETE FROM pieces WHERE job_id = ?1", [job])?;
-        change.execute("UPDATE jobs SET state = 'done', error = NULL WHERE id = ?1", [job])?;
+        change.execute("DELETE FROM pieces WHERE job_id = ?1", [job.id])?;
         change.commit()?;
         Ok(())
     }
@@ -145,15 +146,27 @@ impl Store {
         let give_up = permanent || job.attempts >= MAX_ATTEMPTS;
         let wait_ms = 5_000 << (2 * job.attempts.min(5));
         self.connection.execute(
-            "UPDATE jobs SET state = ?2, error = ?3, not_before_unix_ms = ?4 WHERE id = ?1",
+            "UPDATE jobs SET state = ?2, error = ?3, not_before_unix_ms = ?4
+             WHERE id = ?1 AND meeting_id = ?5",
             params![
                 job.id,
                 if give_up { "failed" } else { "queued" },
                 error,
-                now_unix_ms + wait_ms
+                now_unix_ms + wait_ms,
+                job.meeting_id
             ],
         )?;
         Ok(())
+    }
+}
+
+/// Changes a job, unless its meeting was deleted meanwhile. The id alone does not tell: SQLite
+/// gives the id of a deleted job to a new one.
+fn update(connection: &Connection, job: &Job, change: &str) -> Result<()> {
+    let sql = format!("UPDATE jobs SET {change} WHERE id = ?1 AND meeting_id = ?2");
+    match connection.execute(&sql, params![job.id, job.meeting_id])? {
+        0 => Err(Error::Deleted),
+        _ => Ok(()),
     }
 }
 
@@ -212,7 +225,7 @@ mod tests {
         let second = store.next_job(0).unwrap().unwrap();
         assert_eq!(second.meeting_id, "old");
         assert_eq!(store.next_job(0).unwrap(), None);
-        store.finish_job(first.id, &transcript("new")).unwrap();
+        store.finish_job(&first, &transcript("new")).unwrap();
         store.enqueue("new", "m", false).unwrap();
         assert_eq!(store.next_job(0).unwrap(), None);
         store.enqueue("new", "m", true).unwrap();
@@ -239,14 +252,44 @@ mod tests {
         for i in 0..10 {
             let job = store.next_job(0).unwrap().unwrap();
             assert_eq!(job.pieces_done, i);
-            store.save_piece(job.id, &format!("mic-{i}"), std::slice::from_ref(&word)).unwrap();
+            store.save_piece(&job, &format!("mic-{i}"), std::slice::from_ref(&word)).unwrap();
             store.recover_jobs().unwrap();
         }
         let job = store.next_job(0).unwrap().unwrap();
         assert_eq!(store.piece(job.id, "mic-3").unwrap(), Some(vec![word]));
         assert_eq!(store.piece(job.id, "mic-10").unwrap(), None);
-        store.finish_job(job.id, &transcript("a")).unwrap();
+        store.finish_job(&job, &transcript("a")).unwrap();
         assert_eq!(store.jobs().unwrap()[0].pieces_done, 0);
+    }
+
+    #[test]
+    fn work_on_a_deleted_meeting_never_reaches_another_one() {
+        let mut store = store_with(&["old"]);
+        let old = store.next_job(0).unwrap().unwrap();
+        let word = Word { text: "secret".into(), start_ms: 1, end_ms: 2 };
+        store.save_piece(&old, "mic-0", std::slice::from_ref(&word)).unwrap();
+        store.delete("old").unwrap();
+        store
+            .save_meeting(&Meeting {
+                id: "new".into(),
+                directory: "new".into(),
+                title: None,
+                started_unix_ms: 9,
+                duration_ms: 0,
+                interrupted: false,
+                consent: None,
+            })
+            .unwrap();
+        store.enqueue("new", "m", false).unwrap();
+        let before = store.jobs().unwrap();
+        assert_eq!(before[0].id, old.id, "SQLite uses the id again, which this test is about");
+
+        assert!(matches!(store.save_piece(&old, "mic-0", &[word]), Err(Error::Deleted)));
+        assert!(matches!(store.set_piece_count(&old, 7), Err(Error::Deleted)));
+        assert!(matches!(store.finish_job(&old, &transcript("old")), Err(Error::Deleted)));
+        store.fail_job(&old, "too late", true, 0).unwrap();
+        assert_eq!(store.jobs().unwrap(), before);
+        assert_eq!(store.piece(before[0].id, "mic-0").unwrap(), None);
     }
 
     #[test]

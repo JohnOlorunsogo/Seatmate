@@ -7,9 +7,10 @@ mod playback;
 mod recorder;
 mod service;
 mod setup;
+mod trash;
 mod tray;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -26,6 +27,9 @@ pub use tray::on_menu;
 
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 
+/// Puts a folder away where the user can still find it.
+pub type Trash = fn(&Path) -> anyhow::Result<()>;
+
 /// What the whole app shares.
 struct App {
     data_dir: PathBuf,
@@ -35,12 +39,13 @@ struct App {
     download: Download,
     recorder: Mutex<RecorderView>,
     player: Player,
+    trash: Trash,
     /// macOS runs the recorder. During development and tests somebody else does.
     managed_recorder: bool,
 }
 
 impl App {
-    fn open(data_dir: PathBuf, engine: PathBuf) -> anyhow::Result<Self> {
+    fn open(data_dir: PathBuf, engine: PathBuf, trash: Trash) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&data_dir)?;
         let store = Store::open(&data_dir.join("seatmate.db"))?;
         Ok(Self {
@@ -51,6 +56,7 @@ impl App {
             download: Download::default(),
             recorder: Mutex::default(),
             player: Player::default(),
+            trash,
             managed_recorder: std::env::var_os("SEATMATE_DATA_DIR").is_none(),
         })
     }
@@ -79,17 +85,18 @@ pub fn unregister_recorder() -> anyhow::Result<()> {
 /// Runs until the user quits.
 pub fn run() -> anyhow::Result<()> {
     let engine = std::env::current_exe()?.with_file_name("seatmate-engine");
-    build(engine, |_| {})?.run(handle_event);
+    build(engine, trash::move_to_trash, |_| {})?.run(handle_event);
     Ok(())
 }
 
 /// Builds the app. `started` is called once the window exists. Tests use this to replace the
-/// engine and to control the window.
+/// engine and the Trash, and to control the window.
 pub fn build(
     engine: PathBuf,
+    trash: Trash,
     started: impl FnOnce(&AppHandle) + Send + 'static,
 ) -> anyhow::Result<tauri::App> {
-    let app = App::open(seatmate_proto::data_dir()?, engine)?;
+    let app = App::open(seatmate_proto::data_dir()?, engine, trash)?;
     let built = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(app)
@@ -110,6 +117,7 @@ pub fn build(
             library::search,
             library::retry,
             library::export,
+            library::delete,
             recorder::recorder,
             recorder::start,
             recorder::stop,

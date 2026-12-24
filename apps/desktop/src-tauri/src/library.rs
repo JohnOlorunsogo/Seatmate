@@ -1,7 +1,9 @@
 //! What the window asks about meetings and transcripts. Commands marked `async` run on their own
 //! thread and keep the window responsive.
 
-use anyhow::Context;
+use std::path::Path;
+
+use anyhow::{Context, ensure};
 use seatmate_store::{Job, JobState, Meeting, Speaker, markdown};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -162,6 +164,27 @@ pub fn export(handle: AppHandle, id: &str, heading: &str) -> Reply<bool> {
     Ok(true)
 }
 
+#[tauri::command(async)]
+pub fn delete(app: State<'_, App>, id: &str) -> Reply<()> {
+    remove(&app, id).map_err(explain)
+}
+
+/// The recording goes first. After a crash in between, the meeting is still listed and can be
+/// deleted again. The other way round, it would be found and transcribed anew.
+fn remove(app: &App, id: &str) -> anyhow::Result<()> {
+    let Some(meeting) = app.store().meeting(id)? else { return Ok(()) };
+    // Anything but a plain name could reach the other recordings.
+    let name = Path::new(&meeting.directory);
+    ensure!(name.file_name() == Some(name.as_os_str()), "its folder has an unexpected name");
+    let folder = app.recordings().join(name);
+    if folder.try_exists()? {
+        (app.trash)(&folder).context("moving the recording to the Trash")?;
+    }
+    app.store().delete(id)?;
+    app.player.forget(id);
+    Ok(())
+}
+
 fn file_name(heading: &str) -> String {
     let allowed = |c: char| if c.is_control() || "/\\:*?\"<>|".contains(c) { '-' } else { c };
     let name: String = heading.chars().map(allowed).take(100).collect();
@@ -171,6 +194,43 @@ fn file_name(heading: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::playback::tests::app;
+
+    fn listed(app: &App) -> usize {
+        app.store().meetings().unwrap().len()
+    }
+
+    #[test]
+    fn a_meeting_is_kept_if_its_recording_cannot_be_moved() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = app(folder.path(), |_| anyhow::bail!("the Trash is full"));
+        let error = format!("{:#}", remove(&app, "a").unwrap_err());
+        assert!(error.contains("the Trash is full"), "{error}");
+        assert_eq!(listed(&app), 1);
+        assert!(app.recordings().join("a").exists());
+    }
+
+    #[test]
+    fn deleting_can_be_finished_after_a_crash() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = app(folder.path(), |_| anyhow::bail!("there is nothing to move"));
+        std::fs::remove_dir_all(app.recordings().join("a")).unwrap();
+        remove(&app, "a").unwrap();
+        assert_eq!(listed(&app), 0);
+        remove(&app, "a").unwrap();
+    }
+
+    #[test]
+    fn only_the_folder_of_the_meeting_itself_can_be_moved() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = app(folder.path(), |path| panic!("tried to move {}", path.display()));
+        for directory in ["", ".", "..", "a/..", "/", "../run", "a/b"] {
+            let meeting = app.store().meeting("a").unwrap().unwrap();
+            app.store().save_meeting(&Meeting { directory: directory.into(), ..meeting }).unwrap();
+            assert!(remove(&app, "a").is_err(), "{directory}");
+        }
+        assert_eq!(listed(&app), 1);
+    }
 
     #[test]
     fn export_names_are_safe() {

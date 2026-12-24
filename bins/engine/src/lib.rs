@@ -82,7 +82,11 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         }
         let Some((_, model)) = &mut loaded else { continue };
         match transcribe(&mut store, &job, &config.data_dir, &runtime, model.as_mut()) {
-            Ok(transcript) => store.finish_job(job.id, &transcript)?,
+            Ok(transcript) => match store.finish_job(&job, &transcript) {
+                Err(seatmate_store::Error::Deleted) => {}
+                saved => saved?,
+            },
+            // If the meeting was deleted meanwhile, there is no job left to change.
             Err(error) => store.fail_job(&job, &format!("{error:#}"), false, now_ms())?,
         }
     }
@@ -110,7 +114,7 @@ fn transcribe(
         let found = split(&detector.listen(audio)?, audio.len());
         pieces.extend(found.into_iter().map(|piece| (name, audio, piece)));
     }
-    store.set_piece_count(job.id, u32::try_from(pieces.len())?)?;
+    store.set_piece_count(job, u32::try_from(pieces.len())?)?;
 
     let (mut me, mut others) = (Vec::new(), Vec::new());
     for (name, audio, piece) in pieces {
@@ -123,7 +127,7 @@ fn transcribe(
                 let samples: Vec<f32> =
                     audio[piece.clone()].iter().map(|s| f32::from(*s) / 32_768.0).collect();
                 let words = place(model.transcribe(&samples)?, &piece);
-                store.save_piece(job.id, &key, &words)?;
+                store.save_piece(job, &key, &words)?;
                 words
             }
         };

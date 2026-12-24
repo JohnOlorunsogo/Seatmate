@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { type Line, type Meeting, type Setup, type Transcript, api, audio as sound } from './api'
 import { clock, duration, fullDate, heading, startTime, title } from './format'
+import { DeleteDialog } from './Dialogs'
 import { Player } from './Player'
 
 interface Props {
@@ -8,13 +9,15 @@ interface Props {
   at_ms: number | undefined
   setup: Setup | undefined
   onOpenSetup: () => void
+  onDelete: (id: string) => Promise<void>
   onProblem: (error: unknown) => void
 }
 
-export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onProblem }: Props) {
+export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onDelete, onProblem }: Props) {
   const [transcript, setTranscript] = useState<Transcript | null>()
   const [position_ms, setPosition] = useState(0)
   const [saved, setSaved] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const audio = useRef<HTMLAudioElement>(null)
   const list = useRef<HTMLOListElement>(null)
   const id = meeting?.id
@@ -88,14 +91,34 @@ export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onProblem }: P
           {fullDate(meeting)}, {startTime(meeting)} · {duration(meeting.duration_ms)}
           {meeting.consent && ` · Consent: ${meeting.consent}`}
         </p>
-        {lines && lines.length > 0 && (
+        <div className="tools">
+          {lines && lines.length > 0 && (
+            <button
+              onClick={() => void api.export(meeting.id, heading(meeting)).then(setSaved, onProblem)}
+            >
+              {saved ? 'Exported' : 'Export Markdown…'}
+            </button>
+          )}
           <button
-            onClick={() => void api.export(meeting.id, heading(meeting)).then(setSaved, onProblem)}
+            className="delete"
+            aria-label="Delete this meeting"
+            title="Delete"
+            onClick={() => setDeleting(true)}
           >
-            {saved ? 'Exported' : 'Export Markdown…'}
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+              <path d="M1.5 3.5h11M5 3.5v-2h4v2M3 3.5l.5 9h7l.5-9M5.8 6v4M8.2 6v4" />
+            </svg>
           </button>
-        )}
+        </div>
       </header>
+      {deleting && (
+        <DeleteDialog
+          title={title(meeting)}
+          hasTranscript={!!lines?.length}
+          onClose={() => setDeleting(false)}
+          onDelete={() => onDelete(meeting.id)}
+        />
+      )}
       {meeting.interrupted && (
         <div className="notice">
           <p>This recording was interrupted and recovered. A part of the meeting may be missing.</p>
@@ -157,7 +180,7 @@ function Title({ meeting, onProblem }: Pick<Props, 'onProblem'> & { meeting: Mee
   )
 }
 
-function Status({ meeting, setup, onOpenSetup, onProblem }: Omit<Props, 'meeting' | 'at_ms'> & { meeting: Meeting }) {
+function Status({ meeting, setup, onOpenSetup, onProblem }: Omit<Props, 'meeting' | 'at_ms' | 'onDelete'> & { meeting: Meeting }) {
   const { state } = meeting
   if (state.name === 'ready') return null
   if (state.name === 'failed') {

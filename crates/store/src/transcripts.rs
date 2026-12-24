@@ -232,7 +232,7 @@ mod tests {
             };
             store.enqueue("a", "m", true).unwrap();
             let job = store.next_job(0).unwrap().unwrap();
-            store.finish_job(job.id, &transcript).unwrap();
+            store.finish_job(&job, &transcript).unwrap();
             last = Some(transcript);
         }
         (store, last.unwrap())
@@ -268,6 +268,58 @@ mod tests {
         assert_eq!(said[1].words[0].text, "Tundi");
         assert_eq!(store.search("tunde", 9).unwrap().len(), 1);
         assert_eq!(store.search("tundi", 9).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_deleted_meeting_leaves_no_words_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("seatmate.db");
+        let mut store = Store::open(&path).unwrap();
+        // Another process has the database open, as in real use.
+        let engine = Store::open(&path).unwrap();
+        for (id, text) in [("a", "xylophone zanzibar"), ("b", "ordinary words")] {
+            let meeting = Meeting {
+                id: id.into(),
+                directory: id.into(),
+                title: Some(format!("{text} title")),
+                started_unix_ms: 0,
+                duration_ms: 0,
+                interrupted: false,
+                consent: None,
+            };
+            store.save_meeting(&meeting).unwrap();
+            store.enqueue(id, "m", false).unwrap();
+            let job = store.next_job(0).unwrap().unwrap();
+            let said = say(Speaker::Me, 0, text);
+            store.save_piece(&job, "mic-0", &said.words).unwrap();
+            let utterances = vec![said; 50];
+            let (meeting_id, model) = (id.into(), "m".into());
+            let transcript = Transcript { meeting_id, model, created_unix_ms: 0, utterances };
+            store.finish_job(&job, &transcript).unwrap();
+        }
+        store.correct("a", 3, "xylophone zanzibar", "quixotic").unwrap();
+        let on_disk = |word: &str| {
+            std::fs::read_dir(folder.path()).unwrap().any(|file| {
+                let bytes = std::fs::read(file.unwrap().path()).unwrap();
+                bytes.windows(word.len()).any(|part| part == word.as_bytes())
+            })
+        };
+        assert!(on_disk("zanzibar") && on_disk("quixotic"));
+
+        store.delete("a").unwrap();
+        for word in ["xylophone", "zanzibar", "quixotic"] {
+            assert!(!on_disk(word), "{word} is still in the files");
+            assert_eq!(engine.search(word, 9).unwrap(), []);
+        }
+        assert_eq!(engine.transcript("a").unwrap(), None);
+        assert_eq!(engine.meetings().unwrap().len(), 1);
+        assert_eq!(engine.jobs().unwrap().len(), 1);
+        assert_eq!(engine.search("ordinary", 99).unwrap().len(), 50);
+        let check = "INSERT INTO utterance_search (utterance_search, rank)
+                     VALUES ('integrity-check', 1)";
+        store.connection.execute(check, []).unwrap();
+        // Deleting twice does no harm.
+        store.delete("a").unwrap();
     }
 
     #[test]

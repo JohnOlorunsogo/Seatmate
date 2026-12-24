@@ -18,7 +18,8 @@ pub use jobs::{Job, JobState, MAX_ATTEMPTS};
 pub use markdown::{clock, markdown};
 pub use transcripts::{Hit, Speaker, Transcript, Utterance, Word};
 
-const MIGRATIONS: &[&str] = &[include_str!("schema/1.sql"), include_str!("schema/2.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("schema/1.sql"), include_str!("schema/2.sql"), include_str!("schema/3.sql")];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -28,6 +29,8 @@ pub enum Error {
     Data(#[from] serde_json::Error),
     #[error("the recordings folder: {0}")]
     Folder(#[from] std::io::Error),
+    #[error("the meeting was deleted")]
+    Deleted,
     #[error("the database was made by a newer version of Seatmate")]
     TooNew,
 }
@@ -70,6 +73,8 @@ impl Store {
         connection.pragma_update(None, "fullfsync", true)?;
         connection.pragma_update(None, "checkpoint_fullfsync", true)?;
         connection.pragma_update(None, "foreign_keys", true)?;
+        // What a deleted meeting said is overwritten, not left behind in unused space.
+        connection.pragma_update(None, "secure_delete", true)?;
 
         // One transaction, so that two processes starting together cannot both migrate.
         let migration =
@@ -123,6 +128,15 @@ impl Store {
     pub fn rename(&self, id: &str, title: Option<&str>) -> Result<()> {
         self.connection
             .execute("UPDATE meetings SET title = ?2 WHERE id = ?1", [Some(id), title])?;
+        Ok(())
+    }
+
+    /// Forgets a meeting with its transcripts and work. Its recording has to be gone already, or
+    /// the next import brings the meeting back.
+    pub fn delete(&self, id: &str) -> Result<()> {
+        self.connection.execute("DELETE FROM meetings WHERE id = ?1", [id])?;
+        // The log still holds the old pages. If somebody is reading, a later one clears it.
+        let _ = self.connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         Ok(())
     }
 

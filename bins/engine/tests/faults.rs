@@ -208,6 +208,33 @@ fn killing_the_engine_at_any_moment_changes_nothing() {
 }
 
 #[test]
+fn deleting_a_meeting_during_its_transcription_harms_no_other() {
+    let folder = tempfile::tempdir().unwrap();
+    record(folder.path(), "a", 8);
+    // The next meeting, waiting outside until the first is deleted.
+    let later = tempfile::tempdir().unwrap();
+    record(later.path(), "b", 4);
+    finish(later.path(), &[]);
+
+    let mut engine = engine(folder.path(), &[("FAKE_PIECE_MS", "300")]);
+    let store = open(folder.path());
+    while store.jobs().unwrap().first().is_none_or(|job| job.pieces_done < 2) {
+        assert!(engine.try_wait().unwrap().is_none(), "too fast to delete anything");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let recordings = folder.path().join("recordings");
+    std::fs::rename(recordings.join("a"), later.path().join("trash")).unwrap();
+    store.delete("a").unwrap();
+    std::fs::rename(later.path().join("recordings/b"), recordings.join("b")).unwrap();
+
+    assert!(engine.wait().unwrap().success(), "the engine must carry on");
+    let left: Vec<_> = store.meetings().unwrap().into_iter().map(|meeting| meeting.id).collect();
+    assert_eq!(left, ["b"]);
+    assert_eq!(store.jobs().unwrap().len(), 1);
+    assert_eq!(said(folder.path(), "b"), said(later.path(), "b"));
+}
+
+#[test]
 fn finished_pieces_are_not_done_twice() {
     let folder = tempfile::tempdir().unwrap();
     record(folder.path(), "a", 10);

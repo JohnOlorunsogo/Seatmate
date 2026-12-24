@@ -29,7 +29,7 @@ fn main() {
 
     let (done, result) = mpsc::channel();
     let store = data.join("seatmate.db");
-    let app = seatmate_desktop::build("none".into(), move |handle| {
+    let app = seatmate_desktop::build("none".into(), move_aside, move |handle| {
         // Stay out of the way of whoever is using this computer.
         let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
         let window = Window(handle.clone());
@@ -55,6 +55,13 @@ fn main() {
     }
     assert_eq!(still_recording, None, "quitting must end the recording");
     println!("window test passed");
+}
+
+/// Stands in for the Trash.
+fn move_aside(folder: &Path) -> anyhow::Result<()> {
+    let trash = seatmate_proto::data_dir()?.join("trash");
+    std::fs::create_dir_all(&trash)?;
+    Ok(std::fs::rename(folder, trash.join(folder.file_name().unwrap()))?)
 }
 
 fn use_the_app(window: &Window, store: &Path) {
@@ -138,6 +145,30 @@ fn use_the_app(window: &Window, store: &Path) {
     assert_eq!(recording(), None);
     window.wait("its audio", "document.querySelector('audio').duration > 2");
     window.wait("the hint", "document.querySelector('article').innerText.includes('speech model')");
+
+    // Delete the new meeting: only after a question, and it does not come back.
+    let folders = |name: &str| {
+        let folder = seatmate_proto::data_dir().unwrap().join(name);
+        std::fs::read_dir(folder).map_or(0, Iterator::count)
+    };
+    window.run("document.querySelector('.delete').click()");
+    window
+        .wait("the question", "document.querySelector('dialog h2')?.innerText.includes('Delete')");
+    window.click("Cancel");
+    window.wait("the question to close", "!document.querySelector('dialog')");
+    assert_eq!((folders("recordings"), folders("trash")), (2, 0));
+    window.run("document.querySelector('.delete').click()");
+    window.wait("the question again", "document.querySelector('dialog')");
+    window.run("document.querySelector('dialog .primary').click()");
+    window.wait("one meeting", "document.querySelectorAll('.meeting').length === 1");
+    window.wait(
+        "the other meeting",
+        "document.querySelector('h1 input')?.value === 'Budget with Tunde'",
+    );
+    assert_eq!((folders("recordings"), folders("trash")), (1, 1));
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(store.meetings().unwrap().len(), 1, "the deleted meeting came back");
+    assert_eq!(window.ask("document.querySelectorAll('.meeting').length"), "1");
 
     // Quitting during a recording asks first.
     window.click("Record a meeting");
@@ -265,7 +296,7 @@ fn prepare(data: &Path) {
         created_unix_ms: 0,
         utterances: utterances.into(),
     };
-    store.finish_job(job.id, &transcript).unwrap();
+    store.finish_job(&job, &transcript).unwrap();
 }
 
 struct Recorder(Child);

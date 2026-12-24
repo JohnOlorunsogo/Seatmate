@@ -19,6 +19,14 @@ const LONGEST_REPLY: u64 = 1 << 20;
 #[derive(Default)]
 pub struct Player(Mutex<Option<(String, Mixer)>>);
 
+impl Player {
+    /// Closes the files of a meeting.
+    pub fn forget(&self, id: &str) {
+        let mut player = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        player.take_if(|(open, _)| open == id);
+    }
+}
+
 pub fn respond(app: &App, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let id = request.uri().path().trim_start_matches('/');
     let range = request.headers().get(header::RANGE).and_then(|range| range.to_str().ok());
@@ -130,7 +138,7 @@ fn wav_header(data_bytes: u32) -> [u8; HEADER_BYTES as usize] {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use seatmate_session::{Event, Info, TrackId};
     use seatmate_store::Meeting;
 
@@ -139,8 +147,8 @@ mod tests {
     const TOTAL: usize = 44 + 2 * 30 * SAMPLE_RATE as usize;
 
     /// A meeting of 30 seconds with a tone on each side.
-    fn app(folder: &std::path::Path) -> App {
-        let app = App::open(folder.into(), "none".into()).unwrap();
+    pub fn app(folder: &std::path::Path, trash: crate::Trash) -> App {
+        let app = App::open(folder.into(), "none".into(), trash).unwrap();
         let info = Info {
             format: 1,
             id: "a".into(),
@@ -189,7 +197,7 @@ mod tests {
     #[test]
     fn any_byte_range_is_the_same_as_the_whole_file() {
         let folder = tempfile::tempdir().unwrap();
-        let app = app(folder.path());
+        let app = app(folder.path(), |_| Ok(()));
         let mut whole = Vec::new();
         while whole.len() < TOTAL {
             let (status, range, part) = ask(&app, "a", &format!("bytes={}-", whole.len()));
@@ -228,7 +236,7 @@ mod tests {
     #[test]
     fn wrong_requests_are_refused() {
         let folder = tempfile::tempdir().unwrap();
-        let app = app(folder.path());
+        let app = app(folder.path(), |_| Ok(()));
         assert_eq!(ask(&app, "a", &format!("bytes={TOTAL}-")).0, 416);
         assert_eq!(ask(&app, "a", "bytes=9-3").0, 416);
         assert_eq!(ask(&app, "a", "nonsense").0, 206);
