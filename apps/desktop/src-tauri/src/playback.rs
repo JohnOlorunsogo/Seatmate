@@ -139,6 +139,9 @@ fn wav_header(data_bytes: u32) -> [u8; HEADER_BYTES as usize] {
 
 #[cfg(test)]
 pub mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
     use seatmate_session::{Event, Info, TrackId};
     use seatmate_store::Meeting;
 
@@ -146,9 +149,28 @@ pub mod tests {
 
     const TOTAL: usize = 44 + 2 * 30 * SAMPLE_RATE as usize;
 
+    /// Stands in for the Keychain.
+    #[derive(Default)]
+    pub struct Memory(Mutex<HashMap<String, String>>);
+
+    impl crate::Keys for Memory {
+        fn get(&self, origin: &str) -> anyhow::Result<Option<String>> {
+            Ok(self.0.lock().unwrap().get(origin).cloned())
+        }
+
+        fn set(&self, origin: &str, secret: Option<&str>) -> anyhow::Result<()> {
+            let mut keys = self.0.lock().unwrap();
+            match secret {
+                Some(secret) => keys.insert(origin.into(), secret.into()),
+                None => keys.remove(origin),
+            };
+            Ok(())
+        }
+    }
+
     /// A meeting of 30 seconds with a tone on each side.
     pub fn app(folder: &std::path::Path, trash: crate::Trash) -> App {
-        let app = App::open(folder.into(), "none".into(), trash).unwrap();
+        let app = App::open(folder.into(), "none".into(), trash, Box::<Memory>::default()).unwrap();
         let info = Info {
             format: 1,
             id: "a".into(),
@@ -173,6 +195,7 @@ pub mod tests {
                 id: "a".into(),
                 directory: "a".into(),
                 title: None,
+                attendees: None,
                 started_unix_ms: 0,
                 duration_ms: 30_000,
                 interrupted: false,

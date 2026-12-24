@@ -1,11 +1,14 @@
 //! Keeps the transcription engine running. It is a separate program, so its crashes stay there.
 
 use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use seatmate_notes::Key;
 
 const CHECK_EVERY: Duration = Duration::from_millis(200);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
@@ -16,6 +19,8 @@ pub struct Engine {
     program: PathBuf,
     data_dir: PathBuf,
     child: Mutex<Option<Child>>,
+    /// For the language model.
+    key: Mutex<Option<Key>>,
     quit: AtomicBool,
     problem: Mutex<Option<String>>,
 }
@@ -26,8 +31,27 @@ impl Engine {
             program,
             data_dir,
             child: Mutex::new(None),
+            key: Mutex::new(None),
             quit: AtomicBool::new(false),
             problem: Mutex::new(None),
+        }
+    }
+
+    /// Hands a key to the engine, now and whenever it starts again.
+    pub fn set_key(&self, key: Option<Key>) {
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        *self.key.lock().unwrap_or_else(PoisonError::into_inner) = key;
+        if let Some(input) = child.as_mut().and_then(|child| child.stdin.as_mut()) {
+            self.send_key(input);
+        }
+    }
+
+    /// Through a pipe, because arguments and environment can be seen by other programs. An
+    /// engine that has just ended gets the key when it starts again.
+    fn send_key(&self, input: &mut ChildStdin) {
+        let key = self.key.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Ok(line) = serde_json::to_string(&*key) {
+            let _ = writeln!(input, "{line}");
         }
     }
 
@@ -82,16 +106,18 @@ impl Engine {
         if self.quit.load(Ordering::SeqCst) {
             return Ok(Some(0));
         }
-        *child = Some(
-            Command::new(&self.program)
-                .args(["--parent", &std::process::id().to_string()])
-                .env("SEATMATE_DATA_DIR", &self.data_dir)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                // A new log each time keeps it small.
-                .stderr(File::create(log)?)
-                .spawn()?,
-        );
+        let mut started = Command::new(&self.program)
+            .args(["--notes", "--parent", &std::process::id().to_string()])
+            .env("SEATMATE_DATA_DIR", &self.data_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            // A new log each time keeps it small.
+            .stderr(File::create(log)?)
+            .spawn()?;
+        if let Some(input) = &mut started.stdin {
+            self.send_key(input);
+        }
+        *child = Some(started);
         drop(child);
         let begun = Instant::now();
         loop {
@@ -170,6 +196,24 @@ mod tests {
         let runs_before = runs(folder.path());
         std::thread::sleep(Duration::from_secs(3));
         assert_eq!(runs(folder.path()), runs_before, "it came back after being stopped");
+    }
+
+    #[test]
+    fn a_new_key_reaches_a_running_engine() {
+        let folder = tempfile::tempdir().unwrap();
+        let engine = engine(folder.path(), &format!("exec cat > {}/keys", folder.path().display()));
+        let keys = || fs::read_to_string(folder.path().join("keys")).unwrap_or_default();
+        let key = Key { origin: "http://localhost:1".into(), secret: "test-key".into() };
+        std::thread::scope(|scope| {
+            scope.spawn(|| engine.supervise(|| true));
+            wait_for("the first line", || keys() == "null\n");
+            engine.set_key(Some(key.clone()));
+            wait_for("the key", || keys().contains("test-key"));
+            engine.stop();
+        });
+        let last = keys();
+        let last: Option<Key> = serde_json::from_str(last.lines().last().unwrap()).unwrap();
+        assert!(last == Some(key));
     }
 
     #[test]

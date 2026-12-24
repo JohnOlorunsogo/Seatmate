@@ -14,9 +14,11 @@ clap.workspace = true
 libc.workspace = true
 seatmate-asr.workspace = true
 seatmate-models.workspace = true
+seatmate-notes.workspace = true
 seatmate-proto.workspace = true
 seatmate-session.workspace = true
 seatmate-store.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

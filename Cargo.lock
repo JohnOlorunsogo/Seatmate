@@ -4072,9 +4072,11 @@ dependencies = [
  "objc2-foundation",
  "objc2-service-management",
  "seatmate-models",
+ "seatmate-notes",
  "seatmate-proto",
  "seatmate-session",
  "seatmate-store",
+ "security-framework",
  "serde",
  "serde_json",
  "tauri",
@@ -4092,9 +4094,11 @@ dependencies = [
  "libc",
  "seatmate-asr",
  "seatmate-models",
+ "seatmate-notes",
  "seatmate-proto",
  "seatmate-session",
  "seatmate-store",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.24",
 ]
@@ -4108,6 +4112,20 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "ureq",
+]
+
+[[package]]
+name = "seatmate-notes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "seatmate-store",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.24",
+ "ureq",
+ "url",
 ]
 
 [[package]]

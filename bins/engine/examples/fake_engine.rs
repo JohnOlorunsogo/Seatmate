@@ -48,6 +48,8 @@ fn main() -> anyhow::Result<()> {
             }))
         }),
         until_idle: number("FAKE_PARENT").is_none(),
+        // The tests use a server that wants no key.
+        notes: Some(seatmate_engine::SharedKey::default()),
         parent: number("FAKE_PARENT").map(|id| id as u32),
     })
 }

@@ -7,10 +7,12 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+security-framework.workspace = true
 objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-service-management.workspace = true
 seatmate-models.workspace = true
+seatmate-notes.workspace = true
 seatmate-proto.workspace = true
 seatmate-session.workspace = true
 seatmate-store.workspace = true

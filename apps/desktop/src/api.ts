@@ -17,6 +17,7 @@ export interface Meeting {
   duration_ms: number
   interrupted: boolean
   consent: string | null
+  attendees: string | null
   state: Progress
 }
 
@@ -30,6 +31,66 @@ export interface Line {
 export interface Transcript {
   model: string
   lines: Line[]
+}
+
+export interface Item {
+  text: string
+  /** Where in the recording it comes from. */
+  start_ms: number | null
+}
+
+export interface Action extends Item {
+  owner: string | null
+  due: string | null
+}
+
+export interface Notes {
+  overview: string
+  highlights: Item[]
+  topics: { title: string; points: Item[] }[]
+  decisions: Item[]
+  actions: Action[]
+  questions: Item[]
+}
+
+export interface MeetingNotes {
+  state:
+    | { name: 'no' }
+    | { name: 'waiting'; reason: string | null }
+    | { name: 'running'; done: number; total: number }
+    | { name: 'ready' }
+    | { name: 'failed'; error: string }
+  notes: Notes | null
+  model: string | null
+}
+
+/** The parts of the minutes that depend on the user's language and time zone. */
+export interface Details {
+  title: string
+  when: string
+  duration: string
+}
+
+export type Service = 'lm_studio' | 'ollama' | 'other'
+
+export interface Writer {
+  service: Service
+  address: string
+  model: string
+  automatic: boolean
+}
+
+export interface Settings {
+  remove_fillers: boolean
+  writer: Writer | null
+}
+
+export interface Reader {
+  model: string
+  /** Who gets the transcripts. `null` if they stay on this Mac. */
+  reader: string | null
+  nearby: boolean
+  has_key: boolean
 }
 
 export interface Hit {
@@ -102,7 +163,20 @@ export const api = {
   search: (words: string) => invoke<Hit[]>('search', { words }),
   retry: (id: string) => invoke<void>('retry', { id }),
   delete: (id: string) => invoke<void>('delete', { id }),
-  export: (id: string, heading: string) => invoke<boolean>('export', { id, heading }),
+  /** Saves the minutes, or without `details` the transcript. */
+  export: (id: string, heading: string, details?: Details) =>
+    invoke<boolean>('export', { id, heading, details }),
+  notes: (id: string) => invoke<MeetingNotes>('notes', { id }),
+  writeNotes: (id: string) => invoke<void>('write_notes', { id }),
+  setAttendees: (id: string, names: string) => invoke<void>('set_attendees', { id, names }),
+  minutesText: (id: string, details: Details) => invoke<string>('minutes_text', { id, details }),
+  settings: () => invoke<Settings>('settings'),
+  /** `key` is `null` to keep the one there is, and empty to remove it. */
+  saveSettings: (settings: Settings, key: string | null) =>
+    invoke<void>('save_settings', { settings, key }),
+  describe: (writer: Writer) => invoke<Reader>('describe', { writer }),
+  models: (writer: Writer, key: string | null) => invoke<string[]>('models', { writer, key }),
+  tryWriter: () => invoke<number>('try_writer'),
   recorder: () => invoke<Recorder>('recorder'),
   start: (consent: string) => invoke<void>('start', { consent }),
   stop: () => invoke<string | null>('stop'),

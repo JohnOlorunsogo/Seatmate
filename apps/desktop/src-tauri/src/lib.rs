@@ -2,10 +2,12 @@
 //! programs, so closing or crashing this one never costs any audio.
 
 mod engine;
+mod keys;
 mod library;
 mod playback;
 mod recorder;
 mod service;
+mod settings;
 mod setup;
 mod trash;
 mod tray;
@@ -20,6 +22,7 @@ use seatmate_store::Store;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 use engine::Engine;
+pub use keys::Keys;
 use playback::Player;
 use recorder::RecorderView;
 use setup::Download;
@@ -40,12 +43,18 @@ struct App {
     recorder: Mutex<RecorderView>,
     player: Player,
     trash: Trash,
+    keys: Box<dyn Keys>,
     /// macOS runs the recorder. During development and tests somebody else does.
     managed_recorder: bool,
 }
 
 impl App {
-    fn open(data_dir: PathBuf, engine: PathBuf, trash: Trash) -> anyhow::Result<Self> {
+    fn open(
+        data_dir: PathBuf,
+        engine: PathBuf,
+        trash: Trash,
+        keys: Box<dyn Keys>,
+    ) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&data_dir)?;
         let store = Store::open(&data_dir.join("seatmate.db"))?;
         Ok(Self {
@@ -57,6 +66,7 @@ impl App {
             recorder: Mutex::default(),
             player: Player::default(),
             trash,
+            keys,
             managed_recorder: std::env::var_os("SEATMATE_DATA_DIR").is_none(),
         })
     }
@@ -85,18 +95,19 @@ pub fn unregister_recorder() -> anyhow::Result<()> {
 /// Runs until the user quits.
 pub fn run() -> anyhow::Result<()> {
     let engine = std::env::current_exe()?.with_file_name("seatmate-engine");
-    build(engine, trash::move_to_trash, |_| {})?.run(handle_event);
+    build(engine, trash::move_to_trash, Box::new(keys::Keychain), |_| {})?.run(handle_event);
     Ok(())
 }
 
 /// Builds the app. `started` is called once the window exists. Tests use this to replace the
-/// engine and the Trash, and to control the window.
+/// engine, the Trash and the Keychain, and to control the window.
 pub fn build(
     engine: PathBuf,
     trash: Trash,
+    keys: Box<dyn Keys>,
     started: impl FnOnce(&AppHandle) + Send + 'static,
 ) -> anyhow::Result<tauri::App> {
-    let app = App::open(seatmate_proto::data_dir()?, engine, trash)?;
+    let app = App::open(seatmate_proto::data_dir()?, engine, trash, keys)?;
     let built = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(app)
@@ -118,6 +129,15 @@ pub fn build(
             library::retry,
             library::export,
             library::delete,
+            library::notes,
+            library::write_notes,
+            library::set_attendees,
+            library::minutes_text,
+            settings::settings,
+            settings::save_settings,
+            settings::describe,
+            settings::models,
+            settings::try_writer,
             recorder::recorder,
             recorder::start,
             recorder::stop,
@@ -180,6 +200,8 @@ fn quit(handle: AppHandle) {
 
 fn supervise_engine(handle: &AppHandle) {
     let app = handle.state::<App>();
+    // May wait for the user to unlock the Keychain.
+    settings::hand_over_key(&app);
     app.engine.supervise(|| app.model_installed());
 }
 

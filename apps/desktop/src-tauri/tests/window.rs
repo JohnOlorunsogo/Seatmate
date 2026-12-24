@@ -1,10 +1,13 @@
 //! Drives the real app in its real window, with the real recorder and simulated sound.
 //! Needs the screens: `npm run build` in apps/desktop first.
 
+use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use seatmate_proto::send;
@@ -29,21 +32,22 @@ fn main() {
 
     let (done, result) = mpsc::channel();
     let store = data.join("seatmate.db");
-    let app = seatmate_desktop::build("none".into(), move_aside, move |handle| {
-        // Stay out of the way of whoever is using this computer.
-        let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
-        let window = Window(handle.clone());
-        std::thread::spawn(move || {
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                use_the_app(&window, &store);
-            }));
-            let failed = outcome.is_err();
-            done.send(outcome).unwrap();
-            if failed {
-                window.0.exit(1);
-            }
+    let app =
+        seatmate_desktop::build("none".into(), move_aside, Box::<Keys>::default(), move |handle| {
+            // Stay out of the way of whoever is using this computer.
+            let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let window = Window(handle.clone());
+            std::thread::spawn(move || {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    use_the_app(&window, &store);
+                }));
+                let failed = outcome.is_err();
+                done.send(outcome).unwrap();
+                if failed {
+                    window.0.exit(1);
+                }
+            });
         });
-    });
     app.unwrap().run_return(seatmate_desktop::handle_event);
 
     let outcome = result.recv_timeout(Duration::from_secs(5)).expect("the app quit by itself");
@@ -55,6 +59,25 @@ fn main() {
     }
     assert_eq!(still_recording, None, "quitting must end the recording");
     println!("window test passed");
+}
+
+/// Stands in for the Keychain.
+#[derive(Default)]
+struct Keys(Mutex<HashMap<String, String>>);
+
+impl seatmate_desktop::Keys for Keys {
+    fn get(&self, origin: &str) -> anyhow::Result<Option<String>> {
+        Ok(self.0.lock().unwrap().get(origin).cloned())
+    }
+
+    fn set(&self, origin: &str, secret: Option<&str>) -> anyhow::Result<()> {
+        let mut keys = self.0.lock().unwrap();
+        match secret {
+            Some(secret) => keys.insert(origin.into(), secret.into()),
+            None => keys.remove(origin),
+        };
+        Ok(())
+    }
 }
 
 /// Stands in for the Trash.
@@ -124,6 +147,8 @@ fn use_the_app(window: &Window, store: &Path) {
         "document.querySelector('.meeting strong').innerText === 'Budget with Tunde'",
     );
 
+    summarise(window, &store);
+
     // The sound check, with both simulated devices audible.
     window.click("Setup");
     window.click("Check the sound");
@@ -181,6 +206,108 @@ fn use_the_app(window: &Window, store: &Path) {
     assert_eq!(window.ask("refused"), "[]", "the page tried to load something it must not");
     seatmate_desktop::on_menu(&window.0, "quit");
     window.click("Stop and quit");
+}
+
+/// Chooses a language model and gets a summary. The test plays both the model and the engine.
+fn summarise(window: &Window, store: &Store) {
+    let (address, keys) = language_model();
+    window.run("document.querySelector('.views button').click()");
+    window.click("Choose a model");
+    window.wait("the choice", "document.querySelector('.choice input:checked')");
+    window.run("document.querySelectorAll('.choice input')[3].click()");
+    window.wait("the form", "document.querySelector('#address')");
+    window.type_into("#address", &address);
+    window.type_into("#key", "test-key");
+    window.wait("where it goes", "document.querySelector('.where').innerText.includes('stay on')");
+    window.type_into("#address", "https://api.example.com");
+    window
+        .wait("the warning", "document.querySelector('.away')?.innerText.includes('example.com')");
+    assert!(keys.lock().unwrap().is_empty(), "a key was sent before anybody asked for it");
+    window.type_into("#address", &address);
+    window.click("Show models");
+    window.wait("the models", "document.querySelectorAll('#model option').length === 3");
+    window.run(
+        "{ const list = document.querySelector('#model'); list.value = 'one';
+           list.dispatchEvent(new Event('change', { bubbles: true })) }",
+    );
+    window.click("Save");
+    window.wait("the trial", "document.querySelector('.setup').innerText.includes('It works')");
+    let writer = store.settings().unwrap().writer.unwrap();
+    assert_eq!((writer.address, writer.model.as_str()), (address, "one"));
+    let keys = keys.lock().unwrap().clone();
+    assert!(keys.len() >= 2 && keys.iter().all(|key| key == "Bearer test-key"), "{keys:?}");
+    assert_eq!(window.ask("document.querySelector('#key').value"), "\"\"");
+
+    window.click("Budget with Tunde");
+    window.wait("the views", "document.querySelector('.views')");
+    window.run("document.querySelector('.views button').click()");
+    window.click("Write summary");
+    window.wait("the queue", "document.querySelector('.notes').innerText.includes('next in line')");
+    assert_eq!(store.next_notes(i64::MAX).unwrap(), Some(("a".into(), 1)));
+    store.set_notes_progress("a", 1, 3).unwrap();
+    window.wait("the progress", "document.querySelector('.notes progress')?.value === 1");
+    let written = r#"{"overview": "Fuel costs more.", "decisions": [{"text": "Tunde goes first.", "start_ms": 11000}]}"#;
+    store.finish_notes("a", written, "one").unwrap();
+    window.wait(
+        "the summary",
+        "document.querySelector('.overview')?.innerText === 'Fuel costs more.'",
+    );
+    window.run("document.querySelector('audio').muted = true");
+    window.run("document.querySelector('.notes li .time').click()");
+    window.wait("playback", "document.querySelector('audio').currentTime > 11.2");
+    window.run("document.querySelector('audio').pause()");
+    window.click("Minutes");
+    window.wait("the minutes", "document.querySelector('#attendees')");
+    window.type_into("#attendees", "Tunde, Amaka");
+    window.run("document.querySelector('#attendees').blur()");
+    window
+        .wait("the names", "document.querySelector('#attendees').defaultValue === 'Tunde, Amaka'");
+    assert_eq!(store.meeting("a").unwrap().unwrap().attendees.as_deref(), Some("Tunde, Amaka"));
+}
+
+type Seen = Arc<Mutex<Vec<String>>>;
+
+/// A server with two language models. Returns its address and the keys it was given.
+fn language_model() -> (String, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let keys = Seen::default();
+    let seen = Arc::clone(&keys);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = BufReader::new(stream.unwrap());
+            let (mut head, mut length) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                stream.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                match line.trim().split_once(": ") {
+                    Some((name, value)) if name.eq_ignore_ascii_case("authorization") => {
+                        seen.lock().unwrap().push(value.into());
+                    }
+                    Some((name, value)) if name.eq_ignore_ascii_case("content-length") => {
+                        length = value.parse().unwrap();
+                    }
+                    _ => {}
+                }
+                head += &line;
+            }
+            stream.read_exact(&mut vec![0; length]).unwrap();
+            let reply = if head.contains("/models") {
+                r#"{"data": [{"id": "one"}, {"id": "two"}, {"id": "text-embedding"}]}"#
+            } else {
+                r#"{"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}"#
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reply.len()
+            );
+            stream.get_mut().write_all((head + reply).as_bytes()).unwrap();
+        }
+    });
+    (address, keys)
 }
 
 fn recording() -> Option<String> {
@@ -275,6 +402,7 @@ fn prepare(data: &Path) {
         id: "a".into(),
         directory: "a".into(),
         title: Some("Budget".into()),
+        attendees: None,
         started_unix_ms: 1_790_000_000_000,
         duration_ms: 20_000,
         interrupted: false,

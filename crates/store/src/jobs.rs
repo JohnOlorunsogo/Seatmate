@@ -4,7 +4,7 @@
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::{Error, Result, Store, Transcript, Word, transcripts};
+use crate::{Error, Result, Store, Transcript, Word, notes, settings, transcripts};
 
 /// Tries without any progress before a job is given up.
 pub const MAX_ATTEMPTS: u32 = 3;
@@ -76,7 +76,7 @@ impl Store {
             [MAX_ATTEMPTS],
         )?;
         self.connection.execute("UPDATE jobs SET state = 'queued' WHERE state = 'running'", [])?;
-        Ok(())
+        notes::recover(&self.connection)
     }
 
     /// Takes the next job, newest meeting first.
@@ -124,13 +124,17 @@ impl Store {
         Ok(())
     }
 
-    /// Saves the transcript and closes the job, together. Fails with [`Error::Deleted`] if the
+    /// Saves the transcript, closes the job and asks for notes if the user wants them, all
+    /// together. Fails with [`Error::Deleted`] if the
     /// meeting is gone.
     pub fn finish_job(&mut self, job: &Job, transcript: &Transcript) -> Result<()> {
         let change = self.connection.transaction()?;
         update(&change, job, "state = 'done', error = NULL")?;
         transcripts::insert(&change, transcript)?;
         change.execute("DELETE FROM pieces WHERE job_id = ?1", [job.id])?;
+        if settings::read(&change)?.writer.is_some_and(|writer| writer.automatic) {
+            notes::enqueue(&change, &job.meeting_id)?;
+        }
         change.commit()?;
         Ok(())
     }
@@ -196,6 +200,7 @@ mod tests {
                     id: (*id).into(),
                     directory: (*id).into(),
                     title: None,
+                    attendees: None,
                     started_unix_ms: i as i64,
                     duration_ms: 0,
                     interrupted: false,
@@ -274,6 +279,7 @@ mod tests {
                 id: "new".into(),
                 directory: "new".into(),
                 title: None,
+                attendees: None,
                 started_unix_ms: 9,
                 duration_ms: 0,
                 interrupted: false,

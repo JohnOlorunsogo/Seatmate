@@ -1,7 +1,7 @@
 use anyhow::Context;
 use clap::Parser;
 use seatmate_asr::load_model;
-use seatmate_engine::{AlreadyRunning, Config, run};
+use seatmate_engine::{AlreadyRunning, Config, follow_key, run};
 
 #[derive(Parser)]
 #[command(about = "Transcribes finished recordings")]
@@ -15,6 +15,10 @@ struct Args {
     /// Quit when the process with this id, which started the engine, is gone
     #[arg(long)]
     parent: Option<u32>,
+    /// Also write summaries and minutes. Reads the key for the language model from the standard
+    /// input, one JSON value per line, because others could see it among the arguments
+    #[arg(long)]
+    notes: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -40,6 +44,7 @@ fn main() -> anyhow::Result<()> {
         }),
         until_idle: args.until_idle,
         parent: args.parent,
+        notes: if args.notes { Some(follow_key(std::io::stdin())?) } else { None },
     });
     if result.as_ref().is_err_and(|error| error.is::<AlreadyRunning>()) {
         std::process::exit(seatmate_proto::ENGINE_ALREADY_RUNNING);

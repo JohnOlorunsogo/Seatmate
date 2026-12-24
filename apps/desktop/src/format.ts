@@ -1,4 +1,4 @@
-import type { Meeting } from './api'
+import type { Details, Meeting } from './api'
 
 export function clock(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1000)
@@ -31,6 +31,12 @@ export const title = (meeting: Meeting) => meeting.title ?? `Meeting at ${startT
 /** For a file outside Seatmate, where the date is not shown next to it. */
 export const heading = (meeting: Meeting) =>
   `${title(meeting)}, ${date(meeting.started_unix_ms, { year: 'numeric' })}`
+
+export const details = (meeting: Meeting): Details => ({
+  title: title(meeting),
+  when: `${fullDate(meeting)}, ${startTime(meeting)}`,
+  duration: duration(meeting.duration_ms),
+})
 
 export function day(ms: number, now = Date.now()): string {
   const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0)

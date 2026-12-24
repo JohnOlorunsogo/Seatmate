@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type Meeting, type Recorder, type Setup, api, on } from './api'
+import {
+  type Meeting,
+  type Reader,
+  type Recorder,
+  type Settings,
+  type Setup,
+  api,
+  on,
+} from './api'
 import { ConsentDialog, QuitDialog } from './Dialogs'
 import { MeetingPage } from './MeetingPage'
 import { RecordingPage } from './RecordingPage'
@@ -16,11 +24,20 @@ export function App() {
   const [meetings, setMeetings] = useState<Meeting[]>()
   const [recorder, setRecorder] = useState<Recorder>()
   const [setup, setSetup] = useState<Setup>()
+  const [settings, setSettings] = useState<Settings>()
+  /** `null` if no language model is set up. */
+  const [reader, setReader] = useState<Reader | null>(null)
   const [page, setPage] = useState<Page>()
   const [dialog, setDialog] = useState<'consent' | 'quit'>()
   const [problem, setProblem] = useState<string>()
   const [stopping, setStopping] = useState(false)
   const fail = useCallback((error: unknown) => setProblem(String(error)), [])
+
+  const loadSettings = useCallback(async () => {
+    const settings = await api.settings()
+    setReader(settings.writer && (await api.describe(settings.writer)))
+    setSettings(settings)
+  }, [])
 
   useEffect(() => {
     const load = () => void api.meetings().then(setMeetings, fail)
@@ -35,8 +52,9 @@ export function App() {
     load()
     void api.recorder().then(setRecorder, fail)
     void api.setup().then(setSetup, fail)
+    void loadSettings().catch(fail)
     return () => stops.forEach((stop) => stop())
-  }, [fail])
+  }, [fail, loadSettings])
 
   // A recording may be started or ended from the menu bar, or may have outlived the app.
   const recordingId = recorder?.recording?.id
@@ -119,7 +137,13 @@ export function App() {
         ) : shown?.name === 'setup' && setup ? (
           <SetupPage
             setup={setup}
+            settings={settings}
+            reader={reader}
             recorder={recorder}
+            onSave={async (settings, key) => {
+              await api.saveSettings(settings, key)
+              await loadSettings()
+            }}
             onProblem={fail}
           />
         ) : shown?.name === 'meeting' ? (
@@ -128,6 +152,7 @@ export function App() {
             meeting={meetings?.find((meeting) => meeting.id === shown.id)}
             at_ms={shown.at_ms}
             setup={setup}
+            reader={reader}
             onOpenSetup={() => setPage({ name: 'setup' })}
             onDelete={remove}
             onProblem={fail}
@@ -146,7 +171,7 @@ export function App() {
         )}
       </main>
       {dialog === 'consent' && (
-        <ConsentDialog onClose={() => setDialog(undefined)} onProblem={fail} />
+        <ConsentDialog reader={reader} onClose={() => setDialog(undefined)} onProblem={fail} />
       )}
       {dialog === 'quit' && (
         <QuitDialog

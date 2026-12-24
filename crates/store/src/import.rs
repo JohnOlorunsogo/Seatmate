@@ -62,6 +62,7 @@ fn read_meeting(
         id: recording.info.id.clone(),
         directory: name.into(),
         title: None,
+        attendees: None,
         started_unix_ms: i64::try_from(recording.info.started_unix_ms).unwrap_or(i64::MAX),
         duration_ms: i64::try_from(duration).unwrap_or(i64::MAX),
         interrupted: recording.events()?.iter().any(recovered),

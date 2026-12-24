@@ -1,5 +1,15 @@
 import { type ReactNode, useEffect, useState } from 'react'
-import { type Heard, type Recorder, type Setup, type Track, api, on } from './api'
+import {
+  type Heard,
+  type Reader,
+  type Recorder,
+  type Settings,
+  type Setup,
+  type Track,
+  api,
+  on,
+} from './api'
+import { WriterSetup } from './WriterSetup'
 import { meter } from './format'
 
 export const isReady = (setup: Setup | undefined) =>
@@ -7,17 +17,24 @@ export const isReady = (setup: Setup | undefined) =>
 
 interface Props {
   setup: Setup
+  settings: Settings | undefined
+  reader: Reader | null
+  onSave: (settings: Settings, key: string | null) => Promise<void>
   recorder: Recorder | undefined
   onProblem: (error: unknown) => void
 }
 
-export function SetupPage({ setup, recorder, onProblem }: Props) {
-  const settings = (pane: Parameters<typeof api.openSettings>[0]) =>
+export function SetupPage({ setup, settings, reader, recorder, onSave, onProblem }: Props) {
+  const openSettings = (pane: Parameters<typeof api.openSettings>[0]) =>
     void api.openSettings(pane).catch(onProblem)
   return (
     <div className="setup">
       <h1>Setup</h1>
-      <p>Recordings and transcripts never leave this Mac.</p>
+      <p>
+        {reader?.reader
+          ? `Recordings never leave this Mac. Transcripts are sent to ${reader.reader} for the summaries.`
+          : 'Recordings and transcripts never leave this Mac.'}
+      </p>
       <ol>
         <Step title="Recorder" done={!!recorder?.connected}>
           {recorder?.connected ? (
@@ -27,7 +44,7 @@ export function SetupPage({ setup, recorder, onProblem }: Props) {
           ) : recorder?.needs_approval ? (
             <>
               <p>macOS has turned the recorder off. Allow Seatmate under “Allow in the Background”.</p>
-              <button onClick={() => settings('login_items')}>Open Login Items</button>
+              <button onClick={() => openSettings('login_items')}>Open Login Items</button>
             </>
           ) : (
             <p>
@@ -38,10 +55,31 @@ export function SetupPage({ setup, recorder, onProblem }: Props) {
         <SoundCheck
           recorder={recorder}
           done={setup.sound_checked}
-          onSettings={settings}
+          onSettings={openSettings}
           onProblem={onProblem}
         />
         <Model setup={setup} onProblem={onProblem} />
+        {settings && (
+          <>
+            <Step title="Filler words" done={false}>
+              <label className="check-line">
+                <input
+                  type="checkbox"
+                  checked={settings.remove_fillers}
+                  onChange={({ target }) =>
+                    void onSave({ ...settings, remove_fillers: target.checked }, null).catch(
+                      onProblem,
+                    )
+                  }
+                />
+                Leave “um”, “uh” and stumbles like “I I” out of new transcripts
+              </label>
+            </Step>
+            <Step title="Summaries and minutes" done={!!settings.writer}>
+              <WriterSetup settings={settings} onSave={onSave} />
+            </Step>
+          </>
+        )}
       </ol>
     </div>
   )

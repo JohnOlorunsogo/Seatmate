@@ -6,6 +6,8 @@
 mod import;
 mod jobs;
 mod markdown;
+mod notes;
+mod settings;
 mod transcripts;
 
 use std::path::Path;
@@ -16,10 +18,16 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 pub use import::Imported;
 pub use jobs::{Job, JobState, MAX_ATTEMPTS};
 pub use markdown::{clock, markdown};
+pub use notes::Notes;
+pub use settings::{Service, Settings, Writer};
 pub use transcripts::{Hit, Speaker, Transcript, Utterance, Word};
 
-const MIGRATIONS: &[&str] =
-    &[include_str!("schema/1.sql"), include_str!("schema/2.sql"), include_str!("schema/3.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema/1.sql"),
+    include_str!("schema/2.sql"),
+    include_str!("schema/3.sql"),
+    include_str!("schema/4.sql"),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -48,6 +56,8 @@ pub struct Meeting {
     pub directory: String,
     /// Given by the user.
     pub title: Option<String>,
+    /// Given by the user.
+    pub attendees: Option<String>,
     pub started_unix_ms: i64,
     pub duration_ms: i64,
     /// The recorder was interrupted, so some of the meeting may be missing.
@@ -91,12 +101,14 @@ impl Store {
         Ok(Self { connection })
     }
 
-    /// Adds a meeting, or updates what the recording says about it. Keeps an existing title.
+    /// Adds a meeting, or updates what the recording says about it. Keeps what the
+    /// user has entered.
     pub fn save_meeting(&self, meeting: &Meeting) -> Result<()> {
         self.connection.execute(
             "INSERT INTO meetings
-                 (id, directory, title, started_unix_ms, duration_ms, interrupted, consent)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 (id, directory, title, started_unix_ms, duration_ms, interrupted, consent,
+                  attendees)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (id) DO UPDATE SET directory = ?2, duration_ms = ?5, interrupted = ?6",
             params![
                 meeting.id,
@@ -105,7 +117,8 @@ impl Store {
                 meeting.started_unix_ms,
                 meeting.duration_ms,
                 meeting.interrupted,
-                meeting.consent
+                meeting.consent,
+                meeting.attendees
             ],
         )?;
         Ok(())
@@ -131,6 +144,13 @@ impl Store {
         Ok(())
     }
 
+    /// Who was there, for the minutes.
+    pub fn set_attendees(&self, id: &str, names: Option<&str>) -> Result<()> {
+        self.connection
+            .execute("UPDATE meetings SET attendees = ?2 WHERE id = ?1", [Some(id), names])?;
+        Ok(())
+    }
+
     /// Forgets a meeting with its transcripts and work. Its recording has to be gone already, or
     /// the next import brings the meeting back.
     pub fn delete(&self, id: &str) -> Result<()> {
@@ -147,7 +167,8 @@ impl Store {
 }
 
 const MEETING: &str =
-    "SELECT id, directory, title, started_unix_ms, duration_ms, interrupted, consent FROM meetings";
+    "SELECT id, directory, title, started_unix_ms, duration_ms, interrupted, consent, attendees
+     FROM meetings";
 
 /// SQLite does not wait for other processes during this one change, so it is tried again here.
 fn use_wal(connection: &Connection) -> Result<()> {
@@ -175,6 +196,7 @@ fn meeting(row: &Row<'_>) -> rusqlite::Result<Meeting> {
         duration_ms: row.get(4)?,
         interrupted: row.get(5)?,
         consent: row.get(6)?,
+        attendees: row.get(7)?,
     })
 }
 
@@ -198,6 +220,7 @@ mod tests {
             id: "a".into(),
             directory: "a".into(),
             title: Some("Budget".into()),
+            attendees: None,
             started_unix_ms: 5,
             duration_ms: 7,
             interrupted: true,
@@ -205,7 +228,7 @@ mod tests {
         };
         store.save_meeting(&meeting).unwrap();
         // Importing the recording again must not lose the user's title.
-        store.save_meeting(&Meeting { title: None, ..meeting.clone() }).unwrap();
+        store.save_meeting(&Meeting { title: None, attendees: None, ..meeting.clone() }).unwrap();
         drop(store);
         assert_eq!(Store::open(&path).unwrap().meetings().unwrap(), [meeting]);
     }

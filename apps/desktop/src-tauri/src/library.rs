@@ -4,8 +4,9 @@
 use std::path::Path;
 
 use anyhow::{Context, ensure};
+use seatmate_notes::{About, minutes};
 use seatmate_store::{Job, JobState, Meeting, Speaker, markdown};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -19,6 +20,7 @@ pub struct MeetingView {
     duration_ms: i64,
     interrupted: bool,
     consent: Option<String>,
+    attendees: Option<String>,
     state: Progress,
 }
 
@@ -80,6 +82,7 @@ fn view(meeting: Meeting, jobs: &[Job]) -> MeetingView {
         duration_ms: meeting.duration_ms,
         interrupted: meeting.interrupted,
         consent: meeting.consent,
+        attendees: meeting.attendees,
         state,
     }
 }
@@ -144,12 +147,98 @@ pub fn retry(app: State<'_, App>, id: &str) -> Reply<()> {
     app.store().enqueue(id, app.model.id, true).map_err(explain)
 }
 
-/// Asks where to save the transcript. Returns false if the user changed their mind.
+#[derive(Serialize)]
+pub struct NotesView {
+    state: Writing,
+    /// From the last time it worked.
+    notes: Option<seatmate_notes::Notes>,
+    model: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "name", rename_all = "snake_case")]
+pub enum Writing {
+    /// Nobody asked for them.
+    No,
+    Waiting {
+        reason: Option<String>,
+    },
+    Running {
+        done: u32,
+        total: u32,
+    },
+    Ready,
+    Failed {
+        error: String,
+    },
+}
+
 #[tauri::command(async)]
-pub fn export(handle: AppHandle, id: &str, heading: &str) -> Reply<bool> {
+pub fn notes(app: State<'_, App>, id: &str) -> Reply<NotesView> {
+    let Some(found) = app.store().notes(id).map_err(explain)? else {
+        return Ok(NotesView { state: Writing::No, notes: None, model: None });
+    };
+    let state = match found.state {
+        JobState::Queued => Writing::Waiting { reason: found.error },
+        JobState::Running => Writing::Running { done: found.parts_done, total: found.parts_total },
+        JobState::Done => Writing::Ready,
+        JobState::Failed => Writing::Failed { error: found.error.unwrap_or_default() },
+    };
+    let notes = found.content.map(|content| serde_json::from_str(&content)).transpose();
+    Ok(NotesView { state, notes: notes.map_err(explain)?, model: found.model })
+}
+
+#[tauri::command(async)]
+pub fn write_notes(app: State<'_, App>, id: &str) -> Reply<()> {
+    app.store().enqueue_notes(id).map_err(explain)
+}
+
+#[tauri::command(async)]
+pub fn set_attendees(app: State<'_, App>, id: &str, names: &str) -> Reply<()> {
+    let names = Some(names.trim()).filter(|names| !names.is_empty());
+    app.store().set_attendees(id, names).map_err(explain)
+}
+
+/// The parts of the minutes that depend on the user's language and time zone.
+#[derive(Deserialize)]
+pub struct Details {
+    title: String,
+    when: String,
+    duration: String,
+}
+
+fn minutes_of(app: &App, id: &str, details: &Details) -> anyhow::Result<String> {
+    let store = app.store();
+    let meeting = store.meeting(id)?.context("this meeting is gone")?;
+    let content = store.notes(id)?.and_then(|notes| notes.content);
+    let notes = serde_json::from_str(&content.context("this meeting has no minutes yet")?)?;
+    let about = About {
+        title: &details.title,
+        when: &details.when,
+        duration: &details.duration,
+        attendees: meeting.attendees.as_deref(),
+    };
+    Ok(minutes(&about, &notes))
+}
+
+#[tauri::command(async)]
+pub fn minutes_text(app: State<'_, App>, id: &str, details: Details) -> Reply<String> {
+    minutes_of(&app, id, &details).map_err(explain)
+}
+
+/// Asks where to save the minutes, or the transcript if there are no `details`. Returns false
+/// if the user changed their mind.
+#[tauri::command(async)]
+pub fn export(handle: AppHandle, id: &str, heading: &str, details: Option<Details>) -> Reply<bool> {
     let app = handle.state::<App>();
-    let transcript = app.store().transcript(id).map_err(explain)?;
-    let transcript = transcript.context("this meeting has no transcript yet").map_err(explain)?;
+    let text = match details {
+        Some(details) => minutes_of(&app, id, &details).map_err(explain)?,
+        None => {
+            let found = app.store().transcript(id).map_err(explain)?;
+            let found = found.context("this meeting has no transcript yet").map_err(explain)?;
+            markdown(heading, &found)
+        }
+    };
     let chosen = handle
         .dialog()
         .file()
@@ -158,7 +247,7 @@ pub fn export(handle: AppHandle, id: &str, heading: &str) -> Reply<bool> {
         .blocking_save_file();
     let Some(path) = chosen else { return Ok(false) };
     let path = path.into_path().map_err(explain)?;
-    std::fs::write(&path, markdown(heading, &transcript))
+    std::fs::write(&path, text)
         .with_context(|| format!("saving {}", path.display()))
         .map_err(explain)?;
     Ok(true)

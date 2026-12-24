@@ -1,20 +1,35 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { type Line, type Meeting, type Setup, type Transcript, api, audio as sound } from './api'
-import { clock, duration, fullDate, heading, startTime, title } from './format'
+import {
+  type Line,
+  type Meeting,
+  type MeetingNotes,
+  type Reader,
+  type Setup,
+  type Transcript,
+  api,
+  audio as sound,
+  on,
+} from './api'
+import { clock, details, duration, fullDate, heading, startTime, title } from './format'
 import { DeleteDialog } from './Dialogs'
+import { NotesPage, type View, Views } from './Notes'
 import { Player } from './Player'
 
 interface Props {
   meeting: Meeting | undefined
   at_ms: number | undefined
   setup: Setup | undefined
+  reader: Reader | null
   onOpenSetup: () => void
   onDelete: (id: string) => Promise<void>
   onProblem: (error: unknown) => void
 }
 
-export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onDelete, onProblem }: Props) {
+export function MeetingPage(props: Props) {
+  const { meeting, at_ms, setup, reader, onOpenSetup, onDelete, onProblem } = props
   const [transcript, setTranscript] = useState<Transcript | null>()
+  const [notes, setNotes] = useState<MeetingNotes>()
+  const [view, setView] = useState<View>()
   const [position_ms, setPosition] = useState(0)
   const [saved, setSaved] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -32,6 +47,28 @@ export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onDelete, onPr
     }
   }, [id, state, onProblem])
 
+  // Open what is most useful, but never switch while somebody is reading.
+  useEffect(() => {
+    if (!id) return
+    let current = true
+    const load = () =>
+      void api.notes(id).then((found) => {
+        if (!current) return
+        setNotes(found)
+        setView((view) => view ?? (found.notes ? 'summary' : 'transcript'))
+      }, onProblem)
+    load()
+    const stop = on('library', load)
+    return () => {
+      current = false
+      stop()
+    }
+  }, [id, onProblem])
+  useEffect(() => {
+    if (at_ms !== undefined) setView('transcript')
+  }, [at_ms])
+  useEffect(() => setSaved(false), [view])
+
   const seek = useCallback((ms: number, play: boolean) => {
     setPosition(ms)
     const player = audio.current
@@ -42,7 +79,7 @@ export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onDelete, onPr
 
   // Go to the search result, but let the user press play.
   const lines = transcript?.lines
-  const loaded = lines !== undefined
+  const loaded = lines !== undefined && view === 'transcript'
   useEffect(() => {
     if (at_ms === undefined || !loaded) return
     seek(at_ms, false)
@@ -83,6 +120,7 @@ export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onDelete, onPr
       </div>
     )
   }
+  const written = view !== 'transcript' && !!notes?.notes
   return (
     <article>
       <header>
@@ -94,9 +132,18 @@ export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onDelete, onPr
         <div className="tools">
           {lines && lines.length > 0 && (
             <button
-              onClick={() => void api.export(meeting.id, heading(meeting)).then(setSaved, onProblem)}
+              disabled={!written && view !== 'transcript'}
+              onClick={() =>
+                void api
+                  .export(
+                    meeting.id,
+                    written ? `Minutes, ${heading(meeting)}` : heading(meeting),
+                    written ? details(meeting) : undefined,
+                  )
+                  .then(setSaved, onProblem)
+              }
             >
-              {saved ? 'Exported' : 'Export Markdown…'}
+              {saved ? 'Exported' : view === 'transcript' ? 'Export transcript…' : 'Export minutes…'}
             </button>
           )}
           <button
@@ -110,6 +157,7 @@ export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onDelete, onPr
             </svg>
           </button>
         </div>
+        {view && <Views view={view} onView={setView} />}
       </header>
       {deleting && (
         <DeleteDialog
@@ -125,7 +173,19 @@ export function MeetingPage({ meeting, at_ms, setup, onOpenSetup, onDelete, onPr
         </div>
       )}
       <Status meeting={meeting} setup={setup} onOpenSetup={onOpenSetup} onProblem={onProblem} />
-      {lines && (
+      {notes && view && view !== 'transcript' && (
+        <NotesPage
+          meeting={meeting}
+          found={notes}
+          reader={reader}
+          hasTranscript={!!lines?.length}
+          view={view}
+          onPlay={seek}
+          onOpenSetup={onOpenSetup}
+          onProblem={onProblem}
+        />
+      )}
+      {lines && view === 'transcript' && (
         <ol className="transcript" ref={list}>
           {lines.length === 0 && <p className="note">Nobody said anything in this recording.</p>}
           {lines.map((line, i) => (
@@ -180,7 +240,7 @@ function Title({ meeting, onProblem }: Pick<Props, 'onProblem'> & { meeting: Mee
   )
 }
 
-function Status({ meeting, setup, onOpenSetup, onProblem }: Omit<Props, 'meeting' | 'at_ms' | 'onDelete'> & { meeting: Meeting }) {
+function Status({ meeting, setup, onOpenSetup, onProblem }: Pick<Props, 'setup' | 'onOpenSetup' | 'onProblem'> & { meeting: Meeting }) {
   const { state } = meeting
   if (state.name === 'ready') return null
   if (state.name === 'failed') {

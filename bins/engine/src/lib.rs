@@ -2,6 +2,8 @@
 //! a speech library takes nothing else down.
 
 mod assemble;
+mod fillers;
+mod notes;
 
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;
@@ -14,6 +16,7 @@ use seatmate_session::Recording;
 use seatmate_store::{Job, Store, Transcript, Word};
 
 pub use assemble::assemble;
+pub use notes::{SharedKey, follow_key};
 
 const IDLE_WAIT: Duration = Duration::from_secs(2);
 
@@ -28,6 +31,8 @@ pub struct Config {
     pub until_idle: bool,
     /// Return once this process is no longer the parent, after the job in progress.
     pub parent: Option<u32>,
+    /// Also write summaries and minutes. Holds the key, if one is needed.
+    pub notes: Option<SharedKey>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -51,8 +56,9 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     store.recover_jobs()?;
     let runtime = Runtime::new()?;
     let mut loaded: Option<(String, Box<dyn Transcriber>)> = None;
+    let gone = || config.parent.is_some_and(|id| std::os::unix::process::parent_id() != id);
     loop {
-        if config.parent.is_some_and(|parent| std::os::unix::process::parent_id() != parent) {
+        if gone() {
             return Ok(());
         }
         for (name, error) in
@@ -63,6 +69,11 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         let Some(job) = store.next_job(now_ms())? else {
             // A loaded model takes gigabytes of memory.
             loaded = None;
+            if let Some(key) = &config.notes
+                && notes::write_next(&store, key, &gone)?
+            {
+                continue;
+            }
             if config.until_idle {
                 return Ok(());
             }
@@ -133,11 +144,15 @@ fn transcribe(
         };
         if name == "mic" { &mut me } else { &mut others }.extend(words);
     }
+    let mut utterances = assemble(me, others);
+    if store.settings()?.remove_fillers {
+        fillers::remove(&mut utterances);
+    }
     Ok(Transcript {
         meeting_id: job.meeting_id.clone(),
         model: job.model.clone(),
         created_unix_ms: now_ms(),
-        utterances: assemble(me, others),
+        utterances,
     })
 }
 
