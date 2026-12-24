@@ -1,6 +1,5 @@
 //! Meetings, transcripts and speech models.
 
-use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -8,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, bail, ensure};
 use seatmate_models::{CATALOG, Source, find};
 use seatmate_proto::data_dir;
-use seatmate_store::{JobState, Meeting, Speaker, Store};
+use seatmate_store::{JobState, Meeting, Speaker, Store, clock, markdown};
 
 fn open() -> anyhow::Result<Store> {
     let folder = data_dir()?;
@@ -88,11 +87,8 @@ pub fn show(id: &str) -> anyhow::Result<()> {
     let store = open()?;
     let meeting = meeting(&store, id)?;
     let transcript = store.transcript(&meeting.id)?.context("not transcribed yet")?;
-    let mut out = std::io::stdout().lock();
-    writeln!(out, "# Meeting {}\n", meeting.id)?;
-    for said in transcript.utterances {
-        writeln!(out, "**{}** ({}): {}\n", name(said.speaker), clock(said.start_ms), said.text)?;
-    }
+    let heading = meeting.title.unwrap_or_else(|| format!("Meeting {}", meeting.id));
+    print!("{}", markdown(&heading, &transcript));
     Ok(())
 }
 
@@ -134,9 +130,4 @@ fn name(speaker: Speaker) -> &'static str {
         Speaker::Me => "Me",
         Speaker::Others => "Others",
     }
-}
-
-fn clock(ms: i64) -> String {
-    let seconds = ms / 1000;
-    format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }

@@ -1,0 +1,142 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { type Meeting, type Recorder, type Setup, api, on } from './api'
+import { ConsentDialog, QuitDialog } from './Dialogs'
+import { MeetingPage } from './MeetingPage'
+import { RecordingPage } from './RecordingPage'
+import { SetupPage, isReady } from './SetupPage'
+import { Sidebar } from './Sidebar'
+
+export type Page =
+  | { name: 'recording' }
+  | { name: 'setup' }
+  /** `at_ms` is a search result to show. */
+  | { name: 'meeting'; id: string; at_ms?: number }
+
+export function App() {
+  const [meetings, setMeetings] = useState<Meeting[]>()
+  const [recorder, setRecorder] = useState<Recorder>()
+  const [setup, setSetup] = useState<Setup>()
+  const [page, setPage] = useState<Page>()
+  const [dialog, setDialog] = useState<'consent' | 'quit'>()
+  const [problem, setProblem] = useState<string>()
+  const [stopping, setStopping] = useState(false)
+  const fail = useCallback((error: unknown) => setProblem(String(error)), [])
+
+  useEffect(() => {
+    const load = () => void api.meetings().then(setMeetings, fail)
+    const stops = [
+      on('recorder', setRecorder),
+      on('setup', setSetup),
+      on('library', load),
+      on('ask_to_record', () => setDialog('consent')),
+      on('ask_to_quit', () => setDialog('quit')),
+      on('problem', setProblem),
+    ]
+    load()
+    void api.recorder().then(setRecorder, fail)
+    void api.setup().then(setSetup, fail)
+    return () => stops.forEach((stop) => stop())
+  }, [fail])
+
+  // A recording may be started or ended from the menu bar, or may have outlived the app.
+  const recordingId = recorder?.recording?.id
+  const lastRecording = useRef<string>(undefined)
+  useEffect(() => {
+    if (recordingId) {
+      lastRecording.current = recordingId
+      setDialog((open) => (open === 'consent' ? undefined : open))
+      setPage({ name: 'recording' })
+    } else if (recorder?.connected && lastRecording.current) {
+      const id = lastRecording.current
+      lastRecording.current = undefined
+      setPage((page) => (page?.name === 'recording' ? { name: 'meeting', id } : page))
+      setDialog((open) => (open === 'quit' ? undefined : open))
+    }
+  }, [recordingId, recorder?.connected])
+
+  // What to show first: whatever is missing, or else the latest meeting.
+  const ready = isReady(setup)
+  const start: Page | undefined =
+    setup && !ready
+      ? { name: 'setup' }
+      : meetings?.[0]
+        ? { name: 'meeting', id: meetings[0].id }
+        : undefined
+  const shown = page ?? start
+
+  const stop = async () => {
+    setStopping(true)
+    try {
+      await api.stop()
+    } catch (error) {
+      fail(error)
+    } finally {
+      setStopping(false)
+    }
+  }
+
+  return (
+    <div className="app">
+      <Sidebar
+        meetings={meetings}
+        recorder={recorder}
+        setupDone={ready}
+        page={shown}
+        onOpen={setPage}
+        onRecord={() => setDialog('consent')}
+        onProblem={fail}
+      />
+      <main>
+        {problem && (
+          <div className="notice bad" role="alert">
+            <p>{problem}</p>
+            <button onClick={() => setProblem(undefined)}>Dismiss</button>
+          </div>
+        )}
+        {recorder?.notice && !recorder.recording && (
+          <div className="notice bad" role="status">
+            <p>The last recording ended early: {recorder.notice}</p>
+          </div>
+        )}
+        {shown?.name === 'recording' ? (
+          <RecordingPage recorder={recorder} stopping={stopping} onStop={() => void stop()} />
+        ) : shown?.name === 'setup' && setup ? (
+          <SetupPage
+            setup={setup}
+            recorder={recorder}
+            onProblem={fail}
+          />
+        ) : shown?.name === 'meeting' ? (
+          <MeetingPage
+            key={shown.id}
+            meeting={meetings?.find((meeting) => meeting.id === shown.id)}
+            at_ms={shown.at_ms}
+            setup={setup}
+            onOpenSetup={() => setPage({ name: 'setup' })}
+            onProblem={fail}
+          />
+        ) : (
+          meetings &&
+          setup && (
+            <div className="empty">
+              <h1>Nothing recorded yet</h1>
+              <p>
+                Join a call in any app, then press Record. Seatmate writes down both sides when
+                you stop.
+              </p>
+            </div>
+          )
+        )}
+      </main>
+      {dialog === 'consent' && (
+        <ConsentDialog onClose={() => setDialog(undefined)} onProblem={fail} />
+      )}
+      {dialog === 'quit' && (
+        <QuitDialog
+          onClose={() => setDialog(undefined)}
+          onQuit={() => void api.quit().catch(fail)}
+        />
+      )}
+    </div>
+  )
+}

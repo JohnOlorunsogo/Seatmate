@@ -2,7 +2,8 @@
 //!
 //! `FAKE_PIECE_MS` slows it down. `FAKE_CRASH_LONGER_THAN` makes it die on every piece with
 //! more samples than that, like a bug in a speech library would. `FAKE_LOG`
-//! names a file that gets a line for every piece.
+//! names a file that gets a line for every piece. `FAKE_PARENT` keeps it running until the
+//! process with that id is gone.
 
 use std::io::Write;
 use std::time::Duration;
@@ -46,6 +47,7 @@ fn main() -> anyhow::Result<()> {
                 crash_longer_than: number("FAKE_CRASH_LONGER_THAN"),
             }))
         }),
-        until_idle: true,
+        until_idle: number("FAKE_PARENT").is_none(),
+        parent: number("FAKE_PARENT").map(|id| id as u32),
     })
 }

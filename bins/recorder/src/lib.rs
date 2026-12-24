@@ -4,6 +4,7 @@
 //! This is a library so that tests can run the real recorder with simulated devices.
 
 mod align;
+mod check;
 pub mod engine;
 pub mod output;
 mod server;

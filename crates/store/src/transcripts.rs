@@ -135,6 +135,27 @@ impl Store {
         Ok(Some(Transcript { meeting_id: meeting_id.into(), model, created_unix_ms, utterances }))
     }
 
+    /// Corrects the text of the utterance at `position` in the latest transcript. The words keep
+    /// what the model heard. Does nothing and returns false if the text is no longer `before`,
+    /// for example because a new transcript has arrived.
+    pub fn correct(
+        &self,
+        meeting_id: &str,
+        position: u32,
+        before: &str,
+        after: &str,
+    ) -> Result<bool> {
+        let changed = self.connection.execute(
+            "UPDATE utterances SET text = ?4 WHERE text = ?3 AND id = (
+                 SELECT id FROM utterances WHERE transcript_id = (
+                     SELECT max(id) FROM transcripts WHERE meeting_id = ?1
+                 ) ORDER BY start_ms, id LIMIT 1 OFFSET ?2
+             )",
+            params![meeting_id, position, before, after],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// Finds utterances containing all the words, in the latest transcript of each meeting. The
     /// last word may be incomplete.
     pub fn search(&self, words: &str, limit: u32) -> Result<Vec<Hit>> {
@@ -194,8 +215,10 @@ mod tests {
             .save_meeting(&Meeting {
                 id,
                 directory,
+                title: None,
                 started_unix_ms: 0,
                 duration_ms: 0,
+                interrupted: false,
                 consent: None,
             })
             .unwrap();
@@ -230,6 +253,21 @@ mod tests {
         assert_eq!(found.len(), 1, "the older version must not show up");
         assert_eq!(found[0].excerpt, "the [budget] is \"done\"");
         assert_eq!(found[0].speaker, Speaker::Others);
+    }
+
+    #[test]
+    fn corrections_are_searchable_and_never_hit_the_wrong_line() {
+        let old = vec![say(Speaker::Me, 0, "first"), say(Speaker::Others, 5, "second")];
+        let new = vec![say(Speaker::Others, 9, "Tundi agreed"), say(Speaker::Me, 0, "first")];
+        let (store, _) = store(&[old, new]);
+        assert!(store.correct("a", 1, "Tundi agreed", "Tunde agreed").unwrap());
+        assert!(!store.correct("a", 1, "Tundi agreed", "late").unwrap(), "changed meanwhile");
+        assert!(!store.correct("a", 7, "first", "x").unwrap());
+        let said = store.transcript("a").unwrap().unwrap().utterances;
+        assert_eq!([&*said[0].text, &*said[1].text], ["first", "Tunde agreed"]);
+        assert_eq!(said[1].words[0].text, "Tundi");
+        assert_eq!(store.search("tunde", 9).unwrap().len(), 1);
+        assert_eq!(store.search("tundi", 9).unwrap().len(), 0);
     }
 
     #[test]

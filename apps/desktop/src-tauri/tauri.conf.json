@@ -1,0 +1,22 @@
+{
+  "productName": "Seatmate",
+  "identifier": "app.seatmate.desktop",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Seatmate",
+        "width": 1040,
+        "height": 720,
+        "minWidth": 720,
+        "minHeight": 480,
+        "incognito": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src seatmate-audio:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+}

@@ -8,10 +8,10 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use seatmate_asr::{RATE, Runtime, SpeechDetector, Transcriber, remove_echo, split};
-use seatmate_session::{Recording, SAMPLE_RATE};
-use seatmate_store::{Job, Meeting, Store, Transcript, Word};
+use seatmate_session::Recording;
+use seatmate_store::{Job, Store, Transcript, Word};
 
 pub use assemble::assemble;
 
@@ -26,7 +26,13 @@ pub struct Config {
     pub load_model: LoadModel,
     /// Return when there is nothing left to do now, instead of waiting for more.
     pub until_idle: bool,
+    /// Return once this process is no longer the parent, after the job in progress.
+    pub parent: Option<u32>,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("another engine is already running")]
+pub struct AlreadyRunning;
 
 pub fn run(config: &Config) -> anyhow::Result<()> {
     let run_dir = config.data_dir.join("run");
@@ -34,7 +40,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     let lock = File::create(run_dir.join("engine.lock"))?;
     // SAFETY: `lock` is an open file descriptor for the whole call.
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        bail!("another engine is already running");
+        return Err(AlreadyRunning.into());
     }
     // Calls and recordings come first when the computer is busy.
     // SAFETY: plain system call without pointers.
@@ -46,8 +52,13 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     let runtime = Runtime::new()?;
     let mut loaded: Option<(String, Box<dyn Transcriber>)> = None;
     loop {
-        for error in import(&store, &config.data_dir, &config.model)? {
-            eprintln!("skipped a recording: {error:#}");
+        if config.parent.is_some_and(|parent| std::os::unix::process::parent_id() != parent) {
+            return Ok(());
+        }
+        for (name, error) in
+            store.import(&config.data_dir.join("recordings"), &config.model)?.skipped
+        {
+            eprintln!("skipped the recording {name}: {error}");
         }
         let Some(job) = store.next_job(now_ms())? else {
             // A loaded model takes gigabytes of memory.
@@ -75,52 +86,6 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
             Err(error) => store.fail_job(&job, &format!("{error:#}"), false, now_ms())?,
         }
     }
-}
-
-/// Adds finished recordings that the database does not know yet, and queues them.
-pub fn import(store: &Store, data_dir: &Path, model: &str) -> anyhow::Result<Vec<anyhow::Error>> {
-    let mut errors = Vec::new();
-    let folder = data_dir.join("recordings");
-    if !folder.is_dir() {
-        return Ok(errors);
-    }
-    let known = store.meetings()?;
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !entry.path().is_dir() || known.iter().any(|meeting| meeting.directory == name) {
-            continue;
-        }
-        match read_meeting(&entry.path(), &name) {
-            Ok(Some(meeting)) => {
-                store.save_meeting(&meeting)?;
-                store.enqueue(&meeting.id, model, false)?;
-            }
-            Ok(None) => {}
-            Err(error) => errors.push(error.context(name)),
-        }
-    }
-    Ok(errors)
-}
-
-/// `None` while the recording is still going on.
-fn read_meeting(path: &Path, name: &str) -> anyhow::Result<Option<Meeting>> {
-    let recording = Recording::open(path)?;
-    if !recording.is_closed()? {
-        return Ok(None);
-    }
-    let ends = recording
-        .segments()?
-        .into_iter()
-        .filter_map(|segment| segment.reader().ok().map(|reader| segment.at + reader.samples()));
-    let duration = ends.max().unwrap_or(0) * 1000 / u64::from(SAMPLE_RATE);
-    Ok(Some(Meeting {
-        id: recording.info.id.clone(),
-        directory: name.into(),
-        started_unix_ms: recording.info.started_unix_ms.try_into()?,
-        duration_ms: duration.try_into()?,
-        consent: recording.info.consent,
-    }))
 }
 
 fn transcribe(

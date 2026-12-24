@@ -9,6 +9,10 @@ Code copied or adapted into this repository. Library dependencies are listed in 
 
 Nothing may come from Anarlog's `enterprise/` folder, which is commercially licensed.
 
+The window ships React (MIT, Copyright (c) Meta Platforms, Inc. and affiliates) and Tauri's
+JavaScript library (MIT or Apache-2.0). Before a public release, the licence texts of every library
+in `Cargo.lock` and `apps/desktop/package-lock.json` have to be collected into the app.
+
 ## Speech models
 
 Downloaded by the user, not part of this repository. Sources and checksums are in

@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The window can call Seatmate's own commands and listen to its events, nothing else.",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}

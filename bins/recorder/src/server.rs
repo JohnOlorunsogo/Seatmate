@@ -4,12 +4,13 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use seatmate_proto::{Command, MAX_REQUEST_BYTES, Request, Response, Status, VERSION};
+use seatmate_proto::{CHECK_LIMIT, Command, MAX_REQUEST_BYTES, Request, Response, Status, VERSION};
 
 use crate::Config;
+use crate::check::SoundCheck;
 use crate::session::Session;
 
 const CHECK_EVERY: Duration = Duration::from_millis(500);
@@ -126,6 +127,22 @@ impl Recorder {
                 }
                 return Ok(());
             }
+            Ok(Command::Check) => {
+                if self.lock().session.is_some() {
+                    let busy = anyhow::anyhow!("stop the recording before checking the sound");
+                    return reply(&mut stream, Err(busy));
+                }
+                let check = SoundCheck::start(&self.config);
+                let begun = Instant::now();
+                while begun.elapsed() < CHECK_LIMIT {
+                    let status = Status { check: Some(check.status()), ..self.status() };
+                    if reply(&mut stream, Ok(status)).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(STATUS_EVERY);
+                }
+                return Ok(());
+            }
             Ok(command) => command,
             Err(error) => return reply(&mut stream, Err(error)),
         };
@@ -149,7 +166,7 @@ impl Recorder {
                 let recording = ending.map(|session| session.stop("user"));
                 Ok(Status { recording, ..self.lock().status() })
             }
-            Command::Status | Command::Subscribe => Ok(self.status()),
+            Command::Status | Command::Subscribe | Command::Check => Ok(self.status()),
         }
     }
 
@@ -164,6 +181,7 @@ impl Current {
             pid: std::process::id(),
             recording: self.session.as_ref().map(Session::status),
             notice: self.notice.clone(),
+            check: None,
         }
     }
 }

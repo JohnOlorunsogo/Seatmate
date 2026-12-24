@@ -1,7 +1,7 @@
 use anyhow::Context;
 use clap::Parser;
 use seatmate_asr::load_model;
-use seatmate_engine::{Config, run};
+use seatmate_engine::{AlreadyRunning, Config, run};
 
 #[derive(Parser)]
 #[command(about = "Transcribes finished recordings")]
@@ -12,6 +12,9 @@ struct Args {
     /// Quit once everything is transcribed
     #[arg(long)]
     until_idle: bool,
+    /// Quit when the process with this id, which started the engine, is gone
+    #[arg(long)]
+    parent: Option<u32>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -25,7 +28,7 @@ fn main() -> anyhow::Result<()> {
     }
     // Leaves some cores for the call and the rest of the computer.
     let threads = std::thread::available_parallelism()?.get().saturating_sub(4).clamp(2, 6);
-    run(&Config {
+    let result = run(&Config {
         data_dir,
         model: args.model,
         load_model: Box::new(move |runtime, id| {
@@ -36,5 +39,10 @@ fn main() -> anyhow::Result<()> {
             load_model(runtime, id, &folder, threads)
         }),
         until_idle: args.until_idle,
-    })
+        parent: args.parent,
+    });
+    if result.as_ref().is_err_and(|error| error.is::<AlreadyRunning>()) {
+        std::process::exit(seatmate_proto::ENGINE_ALREADY_RUNNING);
+    }
+    result
 }

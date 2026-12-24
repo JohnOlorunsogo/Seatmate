@@ -17,6 +17,7 @@ seatmate-models.workspace = true
 seatmate-proto.workspace = true
 seatmate-session.workspace = true
 seatmate-store.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

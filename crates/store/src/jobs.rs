@@ -182,8 +182,10 @@ mod tests {
                 .save_meeting(&Meeting {
                     id: (*id).into(),
                     directory: (*id).into(),
+                    title: None,
                     started_unix_ms: i as i64,
                     duration_ms: 0,
+                    interrupted: false,
                     consent: None,
                 })
                 .unwrap();

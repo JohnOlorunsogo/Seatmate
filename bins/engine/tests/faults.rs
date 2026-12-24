@@ -174,6 +174,8 @@ fn killing_the_engine_at_any_moment_changes_nothing() {
     let slow = [("FAKE_PIECE_MS", "40")];
     let clean = tempfile::tempdir().unwrap();
     record(clean.path(), "a", 8);
+    // Building it must not count as running time.
+    program();
     let begun = Instant::now();
     finish(clean.path(), &slow);
     let usual = begun.elapsed();
@@ -288,6 +290,34 @@ fn a_recording_in_progress_is_left_alone_and_a_second_engine_refuses() {
     log.append(&Event::Stopped { at: 0, reason: "user".into() }).unwrap();
     finish(folder.path(), &[]);
     assert_eq!(said(folder.path(), "live").len(), 1);
+}
+
+#[test]
+fn an_engine_whose_app_died_finishes_its_work_and_quits() {
+    let folder = tempfile::tempdir().unwrap();
+    record(folder.path(), "a", 6);
+    let mut app = Command::new("/bin/sh")
+        .args(["-c", "FAKE_PARENT=$$ \"$0\" & wait"])
+        .arg(program())
+        .env("SEATMATE_DATA_DIR", folder.path())
+        .env("FAKE_PIECE_MS", "200")
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let store = open(folder.path());
+    while !store.jobs().unwrap().iter().any(|job| job.pieces_done > 0) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.kill().unwrap();
+    app.wait().unwrap();
+    let begun = Instant::now();
+    // It succeeds only once the first engine has quit and let go of the lock.
+    while !engine(folder.path(), &[]).wait().unwrap().success() {
+        assert!(begun.elapsed() < Duration::from_secs(20), "it never quits");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(said(folder.path(), "a").len(), 6);
+    assert_eq!(job(folder.path(), "a").state, JobState::Done);
 }
 
 #[test]

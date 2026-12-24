@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 pub const VERSION: u32 = 1;
 pub const APP_ID: &str = "app.seatmate.desktop";
 pub const RECORDER_LABEL: &str = "app.seatmate.recorder";
+/// Exit code of a second transcription engine.
+pub const ENGINE_ALREADY_RUNNING: i32 = 75;
+/// Long enough to answer the permission prompts.
+pub const CHECK_LIMIT: Duration = Duration::from_secs(180);
 /// Longest accepted request line, so a bad client cannot grow the recorder's memory.
 pub const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 
@@ -25,6 +29,9 @@ pub enum Command {
     Status,
     /// Sends a status several times a second until the client disconnects.
     Subscribe,
+    /// Listens to both sources without saving anything, and sends what it hears several times a
+    /// second in `Status::check`. Ends when the client disconnects, or after `CHECK_LIMIT`.
+    Check,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +53,9 @@ pub struct Status {
     pub recording: Option<Recording>,
     /// Why the last recording ended, if the user did not end it.
     pub notice: Option<String>,
+    /// Only in replies to `Check`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<Vec<TrackStatus>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +91,20 @@ pub struct TrackStatus {
     pub missing_ms: u64,
     pub gaps: u32,
     pub warning: Option<String>,
+}
+
+impl TrackStatus {
+    pub fn opening(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            state: TrackState::Opening,
+            level: 0.0,
+            seconds: 0.0,
+            missing_ms: 0,
+            gaps: 0,
+            warning: None,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -119,6 +143,11 @@ pub fn send(command: Command) -> Result<Status, ClientError> {
 /// Live status, until the recorder goes away.
 pub fn subscribe() -> Result<impl Iterator<Item = Result<Status, ClientError>>, ClientError> {
     subscribe_with(Command::Subscribe)
+}
+
+/// What both sources hear, until dropped.
+pub fn check() -> Result<impl Iterator<Item = Result<Vec<TrackStatus>, ClientError>>, ClientError> {
+    Ok(subscribe_with(Command::Check)?.map(|status| Ok(status?.check.unwrap_or_default())))
 }
 
 fn subscribe_with(

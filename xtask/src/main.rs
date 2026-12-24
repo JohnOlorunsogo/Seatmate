@@ -63,9 +63,15 @@ fn check_deps(root: &Path) -> anyhow::Result<()> {
 }
 
 fn bundle(root: &Path) -> anyhow::Result<()> {
+    // The window's screens become part of the program, so they come first.
+    let screens = root.join("apps/desktop");
+    if !screens.join("node_modules").exists() {
+        run(Command::new("npm").args(["ci", "--ignore-scripts"]).current_dir(&screens))?;
+    }
+    run(Command::new("npm").args(["run", "build"]).current_dir(&screens))?;
     run(Command::new("cargo")
-        .args(["build", "--release", "-p", "seatmate-recorder", "-p", "seatmate-devhost"])
-        .args(["-p", "seatmate-cli"])
+        .args(["build", "--release", "-p", "seatmate-recorder", "-p", "seatmate-desktop"])
+        .args(["-p", "seatmate-engine", "-p", "seatmate-cli"])
         .current_dir(root))?;
 
     let release = root.join("target/release");
@@ -76,10 +82,19 @@ fn bundle(root: &Path) -> anyhow::Result<()> {
     }
     let contents = app.join("Contents");
     let recorder = contents.join("Helpers/SeatmateRecorder.app");
+    let licences = contents.join("Resources/licences");
+    let echo_removal = package_folder(root, "aec3")?;
 
-    let files: [(PathBuf, PathBuf); 5] = [
+    let files: [(PathBuf, PathBuf); 11] = [
         (packaging.join("app.Info.plist"), contents.join("Info.plist")),
-        (release.join("seatmate-devhost"), contents.join("MacOS/seatmate-devhost")),
+        (packaging.join("Seatmate.icns"), contents.join("Resources/Seatmate.icns")),
+        (root.join("THIRD_PARTY.md"), licences.join("THIRD_PARTY.md")),
+        (echo_removal.join("LICENSE"), licences.join("aec3-LICENSE")),
+        (echo_removal.join("PATENT"), licences.join("aec3-PATENT")),
+        (release.join("seatmate-desktop"), contents.join("MacOS/seatmate-desktop")),
+        // The app and the command line tool look for the engine next to themselves.
+        (release.join("seatmate-engine"), contents.join("MacOS/seatmate-engine")),
+        (release.join("seatmate"), contents.join("MacOS/seatmate")),
         (
             packaging.join("app.seatmate.recorder.plist"),
             contents.join("Library/LaunchAgents/app.seatmate.recorder.plist"),
@@ -93,12 +108,16 @@ fn bundle(root: &Path) -> anyhow::Result<()> {
     }
 
     let identity = signing_identity()?;
+    // These two never listen, so they get no access to the microphone.
+    for tool in ["seatmate-engine", "seatmate"] {
+        sign(&identity, &contents.join("MacOS").join(tool), None)?;
+    }
     // Both need the microphone entitlement: macOS checks the main app's, because the launchd job
     // is associated with it, and silently records zeros if it is missing.
     let entitlements = packaging.join("audio.entitlements");
     // Inner code first: the outer signature covers it.
-    sign(&identity, &recorder, &entitlements)?;
-    sign(&identity, &app, &entitlements)?;
+    sign(&identity, &recorder, Some(&entitlements))?;
+    sign(&identity, &app, Some(&entitlements))?;
     run(Command::new("codesign").args(["--verify", "--deep", "--strict"]).arg(&app))?;
     println!("{}", app.display());
     Ok(())
@@ -120,10 +139,25 @@ fn signing_identity() -> anyhow::Result<String> {
         .context("no signing certificate found; add one in Xcode > Settings > Accounts")
 }
 
-fn sign(identity: &str, target: &Path, entitlements: &Path) -> anyhow::Result<()> {
+fn sign(identity: &str, target: &Path, entitlements: Option<&Path>) -> anyhow::Result<()> {
     let mut command = Command::new("codesign");
     command.args(["--force", "--options", "runtime", "--timestamp=none", "--sign", identity]);
-    run(command.arg("--entitlements").arg(entitlements).arg(target))
+    if let Some(entitlements) = entitlements {
+        command.arg("--entitlements").arg(entitlements);
+    }
+    run(command.arg(target))
+}
+
+/// Where Cargo keeps the source of a dependency.
+fn package_folder(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    let args = ["metadata", "--format-version", "1", "--locked"];
+    let metadata = output(Command::new("cargo").args(args).current_dir(root))?;
+    let metadata: serde_json::Value = serde_json::from_str(&metadata)?;
+    let packages = metadata["packages"].as_array().context("no packages")?;
+    let manifest = packages.iter().find(|package| package["name"] == name);
+    let manifest = manifest.and_then(|package| package["manifest_path"].as_str());
+    let folder = manifest.and_then(|path| Path::new(path).parent());
+    Ok(folder.with_context(|| format!("{name} is not a dependency"))?.into())
 }
 
 fn run(command: &mut Command) -> anyhow::Result<()> {

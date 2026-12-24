@@ -175,6 +175,28 @@ fn clients_that_die_do_not_disturb_the_recording() {
 }
 
 #[test]
+fn a_sound_check_hears_both_sources_and_saves_nothing() {
+    let folder = Folder::new();
+    let recorder = Recorder::launch(&folder.0);
+    let heard = |line: std::io::Result<String>| {
+        let reply = serde_json::from_str(&line.unwrap()).unwrap();
+        let Response::Ok { status } = reply else { panic!("refused") };
+        let tracks = status.check.unwrap();
+        assert_eq!(tracks.len(), 2);
+        tracks.iter().all(|track| track.level > 0.1 && track.seconds > 0.1)
+    };
+    let mut check = recorder.connect(Ask::Check).unwrap().lines();
+    assert!(check.by_ref().take(20).any(heard));
+    assert!(!folder.0.join("recordings").exists());
+
+    // Pressing Record during a check works, but a check during a recording is refused.
+    recorder.start();
+    assert!(check.take(3).any(heard));
+    assert!(recorder.ask(Ask::Check).unwrap_err().contains("stop the recording"));
+    recorder.ask(Ask::Stop).unwrap();
+}
+
+#[test]
 fn being_asked_to_quit_closes_the_recording() {
     let folder = Folder::new();
     let mut recorder = Recorder::launch(&folder.0);

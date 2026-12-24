@@ -15,6 +15,7 @@
 //!   on the timeline.
 
 mod events;
+mod mixer;
 mod page;
 mod reader;
 mod recording;
@@ -24,6 +25,7 @@ use std::fs::File;
 use std::io;
 
 pub use events::{Event, EventLog, LogContents, read_events};
+pub use mixer::Mixer;
 pub use reader::SegmentReader;
 pub use recording::{Info, Recording, RepairReport, SegmentInfo, repair};
 pub use writer::SegmentWriter;

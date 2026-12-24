@@ -62,6 +62,18 @@ impl SegmentReader {
         self.scan.damaged.is_empty() && self.scan.pages.last().is_some_and(|page| page.is_last)
     }
 
+    /// Moves so that the next `read` begins at or before `sample`, and returns where. It begins a
+    /// second early when it can, because the codec needs a run-up to sound right.
+    pub fn seek(&mut self, sample: u64) -> Result<u64, Error> {
+        let pages = audio_pages(&self.scan);
+        let target = sample + self.pre_skip;
+        let holds_target = pages.partition_point(|page| page.granule <= target);
+        self.next_page = holds_target.saturating_sub(1);
+        self.position = self.next_page.checked_sub(1).map_or(0, |before| pages[before].granule);
+        self.decoder.reset_state()?;
+        Ok(self.position.saturating_sub(self.pre_skip))
+    }
+
     /// Appends about a second of audio to `out`. Returns false at the end.
     pub fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, Error> {
         let Some(page) = audio_pages(&self.scan).get(self.next_page) else { return Ok(false) };

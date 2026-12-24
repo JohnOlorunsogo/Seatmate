@@ -3,7 +3,9 @@
 //! Recordings do not depend on it. Meetings can be rebuilt from the recordings folder, and
 //! transcripts can be made again.
 
+mod import;
 mod jobs;
+mod markdown;
 mod transcripts;
 
 use std::path::Path;
@@ -11,10 +13,12 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+pub use import::Imported;
 pub use jobs::{Job, JobState, MAX_ATTEMPTS};
+pub use markdown::{clock, markdown};
 pub use transcripts::{Hit, Speaker, Transcript, Utterance, Word};
 
-const MIGRATIONS: &[&str] = &[include_str!("schema/1.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema/1.sql"), include_str!("schema/2.sql")];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -22,6 +26,8 @@ pub enum Error {
     Database(#[from] rusqlite::Error),
     #[error("stored data is unreadable: {0}")]
     Data(#[from] serde_json::Error),
+    #[error("the recordings folder: {0}")]
+    Folder(#[from] std::io::Error),
     #[error("the database was made by a newer version of Seatmate")]
     TooNew,
 }
@@ -37,8 +43,12 @@ pub struct Meeting {
     pub id: String,
     /// Folder name inside the recordings folder.
     pub directory: String,
+    /// Given by the user.
+    pub title: Option<String>,
     pub started_unix_ms: i64,
     pub duration_ms: i64,
+    /// The recorder was interrupted, so some of the meeting may be missing.
+    pub interrupted: bool,
     pub consent: Option<String>,
 }
 
@@ -76,17 +86,20 @@ impl Store {
         Ok(Self { connection })
     }
 
-    /// Adds a meeting, or updates what the recording says about it.
+    /// Adds a meeting, or updates what the recording says about it. Keeps an existing title.
     pub fn save_meeting(&self, meeting: &Meeting) -> Result<()> {
         self.connection.execute(
-            "INSERT INTO meetings (id, directory, started_unix_ms, duration_ms, consent)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (id) DO UPDATE SET directory = ?2, duration_ms = ?4",
+            "INSERT INTO meetings
+                 (id, directory, title, started_unix_ms, duration_ms, interrupted, consent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (id) DO UPDATE SET directory = ?2, duration_ms = ?5, interrupted = ?6",
             params![
                 meeting.id,
                 meeting.directory,
+                meeting.title,
                 meeting.started_unix_ms,
                 meeting.duration_ms,
+                meeting.interrupted,
                 meeting.consent
             ],
         )?;
@@ -95,20 +108,32 @@ impl Store {
 
     /// Newest first.
     pub fn meetings(&self) -> Result<Vec<Meeting>> {
-        let mut query = self.connection.prepare(
-            "SELECT id, directory, started_unix_ms, duration_ms, consent FROM meetings
-             ORDER BY started_unix_ms DESC",
-        )?;
+        let sql = format!("{MEETING} ORDER BY started_unix_ms DESC");
+        let mut query = self.connection.prepare(&sql)?;
         let meetings = query.query_map([], meeting)?;
         Ok(meetings.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn meeting(&self, id: &str) -> Result<Option<Meeting>> {
-        let sql = "SELECT id, directory, started_unix_ms, duration_ms, consent FROM meetings
-                   WHERE id = ?1";
-        Ok(self.connection.query_row(sql, [id], meeting).optional()?)
+        let sql = format!("{MEETING} WHERE id = ?1");
+        Ok(self.connection.query_row(&sql, [id], meeting).optional()?)
+    }
+
+    /// `None` goes back to having no title.
+    pub fn rename(&self, id: &str, title: Option<&str>) -> Result<()> {
+        self.connection
+            .execute("UPDATE meetings SET title = ?2 WHERE id = ?1", [Some(id), title])?;
+        Ok(())
+    }
+
+    /// A number that differs from the last one if another connection changed the database.
+    pub fn version(&self) -> Result<i64> {
+        Ok(self.connection.pragma_query_value(None, "data_version", |row| row.get(0))?)
     }
 }
+
+const MEETING: &str =
+    "SELECT id, directory, title, started_unix_ms, duration_ms, interrupted, consent FROM meetings";
 
 /// SQLite does not wait for other processes during this one change, so it is tried again here.
 fn use_wal(connection: &Connection) -> Result<()> {
@@ -131,9 +156,11 @@ fn meeting(row: &Row<'_>) -> rusqlite::Result<Meeting> {
     Ok(Meeting {
         id: row.get(0)?,
         directory: row.get(1)?,
-        started_unix_ms: row.get(2)?,
-        duration_ms: row.get(3)?,
-        consent: row.get(4)?,
+        title: row.get(2)?,
+        started_unix_ms: row.get(3)?,
+        duration_ms: row.get(4)?,
+        interrupted: row.get(5)?,
+        consent: row.get(6)?,
     })
 }
 
@@ -156,14 +183,39 @@ mod tests {
         let meeting = Meeting {
             id: "a".into(),
             directory: "a".into(),
+            title: Some("Budget".into()),
             started_unix_ms: 5,
             duration_ms: 7,
+            interrupted: true,
             consent: Some("everyone".into()),
         };
         store.save_meeting(&meeting).unwrap();
-        store.save_meeting(&meeting).unwrap();
+        // Importing the recording again must not lose the user's title.
+        store.save_meeting(&Meeting { title: None, ..meeting.clone() }).unwrap();
         drop(store);
         assert_eq!(Store::open(&path).unwrap().meetings().unwrap(), [meeting]);
+    }
+
+    #[test]
+    fn a_database_from_the_first_version_is_upgraded() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("seatmate.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(MIGRATIONS[0]).unwrap();
+        old.execute_batch("INSERT INTO meetings VALUES ('a', 'a', 5, 7, NULL)").unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        let watcher = Store::open(&path).unwrap();
+        let before = watcher.version().unwrap();
+        store.rename("a", Some("Budget")).unwrap();
+        assert_ne!(watcher.version().unwrap(), before);
+        let meeting = watcher.meeting("a").unwrap().unwrap();
+        assert_eq!((meeting.title.as_deref(), meeting.interrupted), (Some("Budget"), false));
+        assert_eq!((meeting.started_unix_ms, meeting.duration_ms), (5, 7));
+        store.rename("a", None).unwrap();
+        assert_eq!(watcher.meeting("a").unwrap().unwrap().title, None);
     }
 
     #[test]

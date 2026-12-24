@@ -52,15 +52,7 @@ pub struct Track {
 impl Track {
     pub fn spawn(output: Output, open: OpenSource, origin: u64) -> anyhow::Result<Self> {
         let name = output.track().name();
-        let status = TrackStatus {
-            name: name.into(),
-            state: TrackState::Opening,
-            level: 0.0,
-            seconds: 0.0,
-            missing_ms: 0,
-            gaps: 0,
-            warning: None,
-        };
+        let status = TrackStatus::opening(name);
         let shared = Arc::new(Shared {
             state: Mutex::new(State { stop: false, status }),
             ended: Condvar::new(),
