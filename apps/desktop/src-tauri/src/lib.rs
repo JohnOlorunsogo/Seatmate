@@ -134,6 +134,7 @@ pub fn build(
             library::set_attendees,
             library::minutes_text,
             settings::settings,
+            settings::usual_settings,
             settings::save_settings,
             settings::describe,
             settings::models,

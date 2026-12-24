@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -6,15 +8,40 @@ use crate::{Result, Store};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Leave "um", "uh" and the like out of new transcripts.
+    /// Leave the filler words out of new transcripts.
     pub remove_fillers: bool,
+    /// Words and phrases without any meaning, such as "um".
+    pub fillers: Vec<String>,
+    /// Those that have a meaning unless they are set off by commas, such as "you know".
+    pub comma_fillers: Vec<String>,
     /// Who writes summaries and minutes. Nobody does until the user has chosen.
     pub writer: Option<Writer>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { remove_fillers: true, writer: None }
+        let list = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+        Self {
+            remove_fillers: true,
+            fillers: list(&["um", "uh", "uhm", "er", "erm", "hmm", "mm"]),
+            comma_fillers: list(&["you know", "I mean", "like"]),
+            writer: None,
+        }
+    }
+}
+
+impl Settings {
+    /// Brings what the user typed into the lists in order: no empty entries, none twice.
+    pub fn tidy(&mut self) {
+        let mut seen = HashSet::new();
+        for list in [&mut self.fillers, &mut self.comma_fillers] {
+            for entry in list.iter_mut() {
+                let words = entry.split_whitespace();
+                let words = words.map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+                *entry = words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+            }
+            list.retain(|entry| !entry.is_empty() && seen.insert(entry.to_lowercase()));
+        }
     }
 }
 
@@ -64,5 +91,35 @@ impl Store {
         }
         change.commit()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_from_before_the_lists_get_the_usual_words() {
+        let old: Settings = serde_json::from_str(r#"{"remove_fillers": false}"#).unwrap();
+        assert_eq!(old, Settings { remove_fillers: false, ..Settings::default() });
+        // An empty list is a choice, and stays empty.
+        let none: Settings = serde_json::from_str(r#"{"fillers": []}"#).unwrap();
+        assert!(none.fillers.is_empty());
+    }
+
+    #[test]
+    fn typed_words_are_tidied() {
+        let list = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+        let mut settings = Settings {
+            fillers: list(&[" um, ", "UM", "", "...", "sort  of", "let\u{2019}s"]),
+            comma_fillers: list(&["Um", "I mean"]),
+            ..Settings::default()
+        };
+        settings.tidy();
+        assert_eq!(settings.fillers, ["um", "sort of", "let\u{2019}s"]);
+        assert_eq!(settings.comma_fillers, ["I mean"]);
+        let mut usual = Settings::default();
+        usual.tidy();
+        assert_eq!(usual, Settings::default());
     }
 }

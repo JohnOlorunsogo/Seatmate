@@ -9,6 +9,7 @@ import {
   api,
   on,
 } from './api'
+import { FillerSetup } from './FillerSetup'
 import { WriterSetup } from './WriterSetup'
 import { meter } from './format'
 
@@ -62,18 +63,11 @@ export function SetupPage({ setup, settings, reader, recorder, onSave, onProblem
         {settings && (
           <>
             <Step title="Filler words" done={false}>
-              <label className="check-line">
-                <input
-                  type="checkbox"
-                  checked={settings.remove_fillers}
-                  onChange={({ target }) =>
-                    void onSave({ ...settings, remove_fillers: target.checked }, null).catch(
-                      onProblem,
-                    )
-                  }
-                />
-                Leave “um”, “uh” and stumbles like “I I” out of new transcripts
-              </label>
+              <FillerSetup
+                settings={settings}
+                onSave={(settings) => void onSave(settings, null).catch(onProblem)}
+                onProblem={onProblem}
+              />
             </Step>
             <Step title="Summaries and minutes" done={!!settings.writer}>
               <WriterSetup settings={settings} onSave={onSave} />

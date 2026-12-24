@@ -39,6 +39,22 @@ export function App() {
     setSettings(settings)
   }, [])
 
+  // One after the other, or an older change could overwrite a newer one.
+  const saving = useRef<Promise<unknown>>(Promise.resolve())
+  const saveSettings = useCallback(
+    (settings: Settings, key: string | null) => {
+      // Shown at once, so that the next change builds on this one.
+      setSettings(settings)
+      const saved = saving.current.then(() => api.saveSettings(settings, key))
+      const last = saved.catch(() => {})
+      saving.current = last
+      return saved.finally(async () => {
+        if (saving.current === last) await loadSettings()
+      })
+    },
+    [loadSettings],
+  )
+
   useEffect(() => {
     const load = () => void api.meetings().then(setMeetings, fail)
     const stops = [
@@ -140,10 +156,7 @@ export function App() {
             settings={settings}
             reader={reader}
             recorder={recorder}
-            onSave={async (settings, key) => {
-              await api.saveSettings(settings, key)
-              await loadSettings()
-            }}
+            onSave={saveSettings}
             onProblem={fail}
           />
         ) : shown?.name === 'meeting' ? (

@@ -60,10 +60,13 @@ const notes: Record<string, MeetingNotes> = {
 }
 const settings: Settings = {
   remove_fillers: true,
+  fillers: ['um', 'uh', 'uhm', 'er', 'erm', 'hmm', 'mm'],
+  comma_fillers: ['you know', 'I mean', 'like'],
   writer: location.search.includes('setup')
     ? null
     : { service: 'lm_studio', address: 'http://localhost:1234/v1', model: 'google/gemma-4-e4b', automatic: true },
 }
+const usual = structuredClone(settings)
 
 const setup: Setup = {
   sound_checked: false,
@@ -122,6 +125,7 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   minutes_text: () => '# Minutes',
   settings: () => structuredClone(settings),
+  usual_settings: () => structuredClone(usual),
   save_settings: async (args) => {
     await wait(200)
     Object.assign(settings, args.settings)

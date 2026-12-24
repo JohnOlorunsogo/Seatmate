@@ -26,6 +26,12 @@ pub fn settings(app: State<'_, App>) -> Reply<Settings> {
     app.store().settings().map_err(explain)
 }
 
+/// What Seatmate comes with.
+#[tauri::command]
+pub fn usual_settings() -> Settings {
+    Settings::default()
+}
+
 #[tauri::command(async)]
 pub fn describe(app: State<'_, App>, writer: Writer) -> Reply<WriterView> {
     let address = Address::of(&writer).map_err(explain)?;
@@ -37,7 +43,8 @@ pub fn describe(app: State<'_, App>, writer: Writer) -> Reply<WriterView> {
 
 /// `key` is what the user typed: `None` keeps the one there is, and an empty one removes it.
 #[tauri::command(async)]
-pub fn save_settings(app: State<'_, App>, settings: Settings, key: Option<&str>) -> Reply<()> {
+pub fn save_settings(app: State<'_, App>, mut settings: Settings, key: Option<&str>) -> Reply<()> {
+    settings.tidy();
     save(&app, &settings, key).map_err(explain)
 }
 

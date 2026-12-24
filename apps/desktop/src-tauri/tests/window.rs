@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use seatmate_proto::send;
 use seatmate_session::{Event, Info, Recording, SAMPLE_RATE, TrackId};
-use seatmate_store::{Meeting, Speaker, Store, Transcript, Utterance};
+use seatmate_store::{Meeting, Settings, Speaker, Store, Transcript, Utterance};
 use tauri::{AppHandle, Manager};
 
 const LINES: [(Speaker, i64, &str); 4] = [
@@ -238,6 +238,8 @@ fn summarise(window: &Window, store: &Store) {
     assert!(keys.len() >= 2 && keys.iter().all(|key| key == "Bearer test-key"), "{keys:?}");
     assert_eq!(window.ask("document.querySelector('#key').value"), "\"\"");
 
+    edit_fillers(window, store);
+
     window.click("Budget with Tunde");
     window.wait("the views", "document.querySelector('.views')");
     window.run("document.querySelector('.views button').click()");
@@ -263,6 +265,41 @@ fn summarise(window: &Window, store: &Store) {
     window
         .wait("the names", "document.querySelector('#attendees').defaultValue === 'Tunde, Amaka'");
     assert_eq!(store.meeting("a").unwrap().unwrap().attendees.as_deref(), Some("Tunde, Amaka"));
+}
+
+/// Adds to the list of filler words, takes from it, and goes back to the original.
+fn edit_fillers(window: &Window, store: &Store) {
+    let words = || store.settings().unwrap().fillers;
+    let wait = |what: &str, done: &dyn Fn(&[String]) -> bool| {
+        let begun = Instant::now();
+        while !done(&words()) {
+            assert!(begun.elapsed() < Duration::from_secs(10), "{what}: {:?}", words());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let add = |text: &str| {
+        window.type_into(".words input", text);
+        window.wait("the button", "document.querySelector('.words form button:enabled')");
+        window.run("document.querySelector('.words form button').click()");
+    };
+    let has = |words: &[String], word: &str| words.iter().any(|other| other == word);
+    add("Basically, sort of");
+    wait("two more", &|words| has(words, "Basically") && has(words, "sort of"));
+    // Two changes in a row must both count.
+    window.run(
+        "document.querySelector('[aria-label=\"Remove um\"]').click();
+         setTimeout(() => document.querySelector('[aria-label=\"Remove uh\"]').click(), 0)",
+    );
+    wait("two fewer", &|words| !has(words, "um") && !has(words, "uh") && has(words, "Basically"));
+    add("like");
+    wait("a word that moves", &|words| has(words, "like"));
+    assert!(!store.settings().unwrap().comma_fillers.contains(&"like".into()));
+    window.click("Restore the original list");
+    let usual = Settings::default();
+    wait("the original", &|words| words == usual.fillers);
+    let saved = store.settings().unwrap();
+    assert_eq!(saved.comma_fillers, usual.comma_fillers);
+    assert!(saved.writer.is_some(), "the language model must stay");
 }
 
 type Seen = Arc<Mutex<Vec<String>>>;

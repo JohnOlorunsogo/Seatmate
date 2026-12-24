@@ -145,8 +145,9 @@ fn transcribe(
         if name == "mic" { &mut me } else { &mut others }.extend(words);
     }
     let mut utterances = assemble(me, others);
-    if store.settings()?.remove_fillers {
-        fillers::remove(&mut utterances);
+    let settings = store.settings()?;
+    if settings.remove_fillers {
+        fillers::remove(&mut utterances, &settings);
     }
     Ok(Transcript {
         meeting_id: job.meeting_id.clone(),

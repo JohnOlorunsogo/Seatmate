@@ -226,6 +226,16 @@ h1 input:focus { background: var(--well); outline: none; border-color: var(--rul
 
 .check-line { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 input[type='checkbox'], input[type='radio'] { width: 15px; height: 15px; margin: 0; accent-color: var(--felt); }
+.words { display: grid; gap: 6px; width: 100%; padding-top: 4px; }
+.words h3 { font-size: var(--body); font-weight: 600; }
+.words ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0; padding: 0; list-style: none; }
+.setup .words li { display: flex; align-items: center; min-height: 28px; padding: 0 0 0 10px; border: 0; border-radius: 6px; background: var(--well); user-select: text; }
+.setup .words li.none { padding: 0; background: none; color: var(--ink-faint); }
+.words li button { display: grid; place-items: center; width: 28px; min-height: 28px; padding: 0; border: 0; background: none; color: var(--ink-faint); }
+.words li button:hover:enabled { color: var(--ink); background: none; }
+.words svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+.words form { display: flex; gap: 8px; max-width: 320px; }
+.words input { flex: 1; min-width: 0; height: 30px; padding: 0 9px; border: 1px solid var(--rule-strong); border-radius: 6px; background: var(--well); }
 .choice { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 0; border: 0; }
 .choice label { display: flex; align-items: center; gap: 7px; min-height: 28px; }
 .writer { display: grid; grid-template-columns: 104px 1fr; align-items: center; gap: 8px 0; width: 100%; }

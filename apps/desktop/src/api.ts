@@ -82,6 +82,9 @@ export interface Writer {
 
 export interface Settings {
   remove_fillers: boolean
+  fillers: string[]
+  /** Removed only where commas set them off. */
+  comma_fillers: string[]
   writer: Writer | null
 }
 
@@ -171,6 +174,7 @@ export const api = {
   setAttendees: (id: string, names: string) => invoke<void>('set_attendees', { id, names }),
   minutesText: (id: string, details: Details) => invoke<string>('minutes_text', { id, details }),
   settings: () => invoke<Settings>('settings'),
+  usualSettings: () => invoke<Settings>('usual_settings'),
   /** `key` is `null` to keep the one there is, and empty to remove it. */
   saveSettings: (settings: Settings, key: string | null) =>
     invoke<void>('save_settings', { settings, key }),
